@@ -123,6 +123,26 @@ export const landingEn = {
   'landing.authEmailInvalid': 'Please enter a valid email address.',
   'landing.authErrorRateLimit': 'Too many attempts. Please wait a while and try again.',
   'landing.authErrorGeneric': 'Something went wrong. Please try again.',
+
+  // Public compose check (/verify)
+  'landing.verifyMetaTitle': 'Compose kill-switch check — Stapelwerk',
+  'landing.verifyMetaDescription':
+    'Paste your docker-compose.yml and see whether your download client is confined to the VPN kill-switch and the stack is safe to deploy. Runs in your browser, nothing is uploaded.',
+  'landing.verifyTitle': 'Is your *arr stack leak-proof?',
+  'landing.verifyIntro':
+    'Paste your docker-compose.yml. Stapelwerk checks by construction whether the download client can only reach the internet through the VPN container, and whether the stack is safe to deploy. The file never leaves your browser.',
+  'landing.verifyPlaceholder': 'services:\n  gluetun:\n    image: qmcgaw/gluetun:v3\n  qbittorrent:\n    network_mode: service:gluetun\n    …',
+  'landing.verifyCheck': 'Check compose',
+  'landing.verifyLoadExample': 'Load an example',
+  'landing.verifyPrivacyNote': 'The check runs entirely in your browser. Nothing is uploaded or stored.',
+  'landing.verifyInvalidYaml': 'That is not valid YAML, or it has no services: section.',
+  'landing.verifyKillSwitchHeading': 'VPN kill-switch',
+  'landing.verifyLimits':
+    'What this does not check: IPv6 and DNS outside the compose model, and whether the tunnel actually holds at runtime. The static check verifies the wiring, not the running system.',
+  'landing.verifyCtaBuilderPre': 'Want it wired right from the start?',
+  'landing.verifyCtaBuilderLink': 'Compose a leak-proof media stack',
+  'landing.verifyCtaReportPre': 'Need proof for your records?',
+  'landing.verifyCtaReportLink': 'Get a signed report',
 } as const
 
 export const landingDe: Record<keyof typeof landingEn, string> = {
@@ -249,4 +269,24 @@ export const landingDe: Record<keyof typeof landingEn, string> = {
   'landing.authEmailInvalid': 'Bitte gib eine gültige E-Mail-Adresse ein.',
   'landing.authErrorRateLimit': 'Zu viele Versuche. Bitte warte etwas und versuch es dann erneut.',
   'landing.authErrorGeneric': 'Etwas ist schiefgelaufen. Bitte versuch es erneut.',
+
+  // Öffentlicher Compose-Check (/verify)
+  'landing.verifyMetaTitle': 'Kill-Switch-Check für deine Compose-Datei — Stapelwerk',
+  'landing.verifyMetaDescription':
+    'Füge deine docker-compose.yml ein und sieh, ob dein Download-Client hinter dem VPN-Kill-Switch eingesperrt ist und der Stack sicher deploybar ist. Läuft in deinem Browser, nichts wird hochgeladen.',
+  'landing.verifyTitle': 'Ist dein *arr-Stack leak-proof?',
+  'landing.verifyIntro':
+    'Füge deine docker-compose.yml ein. Stapelwerk prüft anhand der Konstruktion, ob der Download-Client das Internet nur über den VPN-Container erreichen kann und ob der Stack sicher deploybar ist. Die Datei verlässt deinen Browser nicht.',
+  'landing.verifyPlaceholder': 'services:\n  gluetun:\n    image: qmcgaw/gluetun:v3\n  qbittorrent:\n    network_mode: service:gluetun\n    …',
+  'landing.verifyCheck': 'Compose prüfen',
+  'landing.verifyLoadExample': 'Beispiel laden',
+  'landing.verifyPrivacyNote': 'Die Prüfung läuft vollständig in deinem Browser. Nichts wird hochgeladen oder gespeichert.',
+  'landing.verifyInvalidYaml': 'Das ist kein gültiges YAML oder es fehlt der Abschnitt services:.',
+  'landing.verifyKillSwitchHeading': 'VPN-Kill-Switch',
+  'landing.verifyLimits':
+    'Was nicht geprüft wird: IPv6 und DNS außerhalb des Compose-Modells, und ob der Tunnel zur Laufzeit wirklich hält. Die statische Prüfung verifiziert die Verkabelung, nicht das laufende System.',
+  'landing.verifyCtaBuilderPre': 'Soll es von Anfang an richtig verkabelt sein?',
+  'landing.verifyCtaBuilderLink': 'Leak-proof Media-Stack zusammenstellen',
+  'landing.verifyCtaReportPre': 'Brauchst du einen Nachweis für deine Unterlagen?',
+  'landing.verifyCtaReportLink': 'Signierten Report holen',
 }

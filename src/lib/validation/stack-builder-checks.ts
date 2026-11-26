@@ -21,7 +21,7 @@ export type BuilderCheckKind = 'port' | 'volume' | 'dependency' | 'compatibility
  * user's real IP. This is the signature check of the media-authority thesis:
  * we don't just compose the stack, we prove the kill-switch holds.
  */
-const DOWNLOAD_CLIENT_SLUGS = new Set([
+export const DOWNLOAD_CLIENT_SLUGS = new Set([
   'qbittorrent', 'transmission', 'deluge', 'rtorrent', 'sabnzbd', 'nzbget',
 ])
 /** VPN gateway containers others route through (`network_mode: service:<slug>`). */

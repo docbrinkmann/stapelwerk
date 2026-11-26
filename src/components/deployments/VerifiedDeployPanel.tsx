@@ -12,7 +12,7 @@ import type { VerifiedDeployReport } from '@/lib/deploy/verified-deploy-report'
 // UI chrome is translated; the report CONTENT (summary, findings, property
 // titles) renders verbatim — it is the signed EN artifact and must not be
 // re-worded by the display locale.
-function statusBadge(status: string, t: Translate) {
+export function statusBadge(status: string, t: Translate) {
   if (status === 'leak-proof') return <Badge className="bg-success/10 text-success">{t('ops.vdBadgeKillSwitchVerified')}</Badge>
   if (status === 'routed-no-killswitch') return <Badge className="bg-warning/10 text-warning">{t('ops.vdBadgeRouted')}</Badge>
   if (status === 'leak') return <Badge className="bg-destructive/10 text-destructive">{t('ops.vdBadgeLeak')}</Badge>
@@ -35,7 +35,7 @@ function propertyClass(status: string): string {
   return 'text-muted-foreground'
 }
 
-function AuditSection({ audit, t }: { audit: NonNullable<VerifiedDeployReport['audit']>; t: Translate }) {
+export function AuditSection({ audit, t }: { audit: NonNullable<VerifiedDeployReport['audit']>; t: Translate }) {
   return (
     <div className="mt-3 border-t border-border pt-3">
       <div className="flex items-center gap-2">

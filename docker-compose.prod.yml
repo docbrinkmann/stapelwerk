@@ -115,7 +115,8 @@ services:
       VERIFIED_DEPLOY_SIGNING_KEY: ${VERIFIED_DEPLOY_SIGNING_KEY:-}
       # Account mails (sign-up confirmation, password reset). SMTP_HOST unset =
       # no self-registration in production. Hosted: the gateway relay over the
-      # tailnet (WireGuard), hence SMTP_IGNORE_TLS=true there.
+      # tailnet (WireGuard) with STARTTLS; the relay's cert is self-signed,
+      # hence SMTP_TLS_REJECT_UNAUTHORIZED=false there.
       SMTP_HOST: ${SMTP_HOST:-}
       SMTP_PORT: ${SMTP_PORT:-2525}
       SMTP_USER: ${SMTP_USER:-}

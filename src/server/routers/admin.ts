@@ -4,6 +4,7 @@ import { TRPCError } from '@trpc/server'
 import { performanceMonitor } from '../../lib/monitoring/performance-monitor'
 import { MetadataValidator } from '../../lib/services/metadata-validator'
 import { DockerHubExtractor } from '../../lib/services/docker-hub-extractor'
+import { DOWNLOAD_CLIENT_SLUGS } from '../../lib/validation/stack-builder-checks'
 
 // Admin validation schemas
 const reviewImportSchema = z.object({
@@ -66,6 +67,37 @@ const ensureAdmin = (user: any) => {
 }
 
 export const adminRouter = createTRPCRouter({
+  // LAUNCH-METRICS.md — the pre-registered kill number: distinct users with a
+  // stack that contains a download client vs. distinct users with a PAID
+  // (provider order) verified-deploy report. Self-host/free reports don't count.
+  getLaunchMetrics: protectedProcedure.query(async ({ ctx }) => {
+    ensureAdmin(ctx.user)
+
+    const [builders, buyers] = await Promise.all([
+      ctx.prisma.stacks.findMany({
+        where: {
+          userId: { not: null },
+          stack_services: { some: { services: { slug: { in: [...DOWNLOAD_CLIENT_SLUGS] } } } },
+        },
+        select: { userId: true },
+        distinct: ['userId'],
+      }),
+      ctx.prisma.verified_deploy_reports.findMany({
+        where: { providerOrderId: { not: null } },
+        select: { userId: true },
+        distinct: ['userId'],
+      }),
+    ])
+
+    const mediaBuilders = builders.length
+    const paidBuyers = buyers.length
+    return {
+      mediaBuilders,
+      buyers: paidBuyers,
+      conversionPct: mediaBuilders === 0 ? null : Math.round((paidBuyers / mediaBuilders) * 10000) / 100,
+    }
+  }),
+
   // Get pending imports dashboard data
   getDashboard: protectedProcedure.query(async ({ ctx }) => {
     ensureAdmin(ctx.user)

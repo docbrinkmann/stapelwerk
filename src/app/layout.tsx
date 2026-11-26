@@ -40,16 +40,6 @@ export default async function RootLayout({ children }: LayoutProps) {
 
   return (
     <html lang={locale} className={inter.variable} suppressHydrationWarning>
-      <head>
-        {/* Task 4.3: Preload critical Inter font for LCP optimization */}
-        <link
-          rel="preload"
-          href="/_next/static/media/inter-latin.woff2"
-          as="font"
-          type="font/woff2"
-          crossOrigin="anonymous"
-        />
-      </head>
       <body className={`min-h-screen bg-background text-foreground ${inter.className}`}>
         <ProvidersRoot session={session} initialLocale={locale}>
           {children}
