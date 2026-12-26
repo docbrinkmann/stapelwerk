@@ -173,7 +173,7 @@ describe('auditToBuilderChecks', () => {
 
   it('returns nothing for a clean stack', () => {
     const audit = auditCompose({
-      services: { db: { image: 'postgres:18-alpine', volumes: ['d:/var/lib/postgresql/data'], environment: { POSTGRES_PASSWORD: 'Xk9-mQ2pLw7Z_aB3' } } },
+      services: { db: { image: 'postgres:18-alpine', volumes: ['d:/var/lib/postgresql'], environment: { POSTGRES_PASSWORD: 'Xk9-mQ2pLw7Z_aB3' } } },
     })
     expect(auditToBuilderChecks(audit)).toEqual([])
   })

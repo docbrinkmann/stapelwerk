@@ -138,7 +138,8 @@ type PrismaLike = Context['prisma']
 
 /**
  * Load a stack from the DB and render its deployable compose YAML (container_name
- * stripped for project isolation). Throws if the stack has no services.
+ * stripped for project isolation). Passwords the generator makes up are stored in
+ * the stack, so every later compose repeats them. Throws if the stack has no services.
  */
 export async function assembleStackCompose(
   prisma: PrismaLike,
@@ -181,7 +182,29 @@ export async function assembleStackCompose(
   } as unknown as PersistedStack
 
   const { generateComposeWithSecrets } = await import('@/lib/stack-persistence')
-  const { yaml } = generateComposeWithSecrets(persisted)
+  const { yaml, secrets } = generateComposeWithSecrets(persisted)
+
+  // A database takes its password only when it creates its volume: a new one on
+  // the next deploy would lock everyone out of the existing data.
+  // ponytail: two first deploys at the same moment store the later password;
+  // compare against the old value on write if that ever happens.
+  for (const row of stack.stack_services) {
+    const prefix = `${row.services.slug}.`
+    const generated = Object.entries(secrets)
+      .filter(([key]) => key.startsWith(prefix))
+      .map(([key, value]) => [key.slice(prefix.length), value])
+    if (generated.length === 0) continue
+    const environmentVariables = JSON.stringify({
+      ...safeParseJSON(row.stack_service_configurations?.environmentVariables, {}),
+      ...Object.fromEntries(generated),
+    })
+    await prisma.stack_service_configurations.upsert({
+      where: { stackServiceId: row.id },
+      update: { environmentVariables, updatedAt: new Date() },
+      create: { id: crypto.randomUUID(), stackServiceId: row.id, environmentVariables, updatedAt: new Date() },
+    })
+  }
+
   return stripContainerNames(yaml)
 }
 
@@ -323,6 +346,25 @@ async function runComposeJob(
       .update({ where: { id: jobId }, data: { status: 'failed', updatedAt: new Date() } })
       .catch(() => undefined)
   }
+}
+
+/** The latest compose run of each project; the next one waits for it. */
+const composeRuns = new Map<string, Promise<void>>()
+
+/**
+ * Run a compose job in the background, one at a time per project. Restart sends
+ * stop and deploy back to back: side by side, `up` finds the old containers,
+ * reports success, and `down` then removes them.
+ * ponytail: ordered within this process; several app instances would need a DB lock.
+ */
+function startComposeJob(...[prisma, jobId, args]: Parameters<typeof runComposeJob>): void {
+  const previous = composeRuns.get(args.project) ?? Promise.resolve()
+  composeRuns.set(
+    args.project,
+    previous
+      .then(() => runComposeJob(prisma, jobId, args))
+      .catch((err) => console.error(`Compose job ${jobId} failed:`, err)),
+  )
 }
 
 /** Owner-only gate for side-effecting deploy actions. */
@@ -817,7 +859,7 @@ export const deploymentsRouter = createTRPCRouter({
         },
       })
       // Fire-and-forget: DB is the source of truth, UI polls the job.
-      void runComposeJob(ctx.prisma, job.id, { project, composeYaml, action: 'up', remote: target.remote })
+      startComposeJob(ctx.prisma, job.id, { project, composeYaml, action: 'up', remote: target.remote })
       return job
     }),
 
@@ -847,7 +889,7 @@ export const deploymentsRouter = createTRPCRouter({
           updatedAt: now,
         },
       })
-      void runComposeJob(ctx.prisma, job.id, { project, composeYaml, action: 'down', remote: target.remote })
+      startComposeJob(ctx.prisma, job.id, { project, composeYaml, action: 'down', remote: target.remote })
       return job
     }),
 })

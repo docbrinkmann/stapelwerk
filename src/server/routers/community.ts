@@ -17,6 +17,7 @@ export const communityRouter = createTRPCRouter({
             isTemplate: true,
             isPublic: true
           },
+          omit: { envVars: true },
           include: {
             stack_services: {
               include: {
@@ -72,6 +73,7 @@ export const communityRouter = createTRPCRouter({
             status: 'public',
             isPublic: true
           },
+          omit: { envVars: true },
           include: {
             stack_services: {
               include: {
@@ -233,6 +235,7 @@ export const communityRouter = createTRPCRouter({
                 }
               }
             },
+            omit: { envVars: true },
             include: {
               stack_services: {
                 include: {
@@ -267,6 +270,7 @@ export const communityRouter = createTRPCRouter({
         } else {
           stacks = await ctx.prisma.stacks.findMany({
             where: whereClause,
+            omit: { envVars: true },
             include: {
               stack_services: {
                 include: {

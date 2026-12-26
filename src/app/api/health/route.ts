@@ -20,7 +20,6 @@ let lastHealthCheck: { timestamp: number; result: any } | null = null
 const CACHE_DURATION = 30 * 1000 // 30 seconds
 
 async function performComprehensiveHealthCheck() {
-  const startTime = performance.now()
   const timestamp = new Date().toISOString()
 
   // Fast path for E2E tests
@@ -49,8 +48,10 @@ async function performComprehensiveHealthCheck() {
     recommendations: await checkRecommendationsService(),
   }
 
-  // Determine overall health status
-  const componentStatuses = Object.values(components).map(c => c.status)
+  // Only the database decides the status, and with it the container health check.
+  // Performance and alerts are for reading: their numbers have no time window, so one
+  // slow tRPC call would keep an app with little traffic red although it serves fine.
+  const componentStatuses = [components.database, components.recommendations].map(c => c.status)
   let overallStatus: HealthStatus = 'healthy'
   
   if (componentStatuses.some(s => s === 'unhealthy')) {
@@ -98,16 +99,6 @@ async function performComprehensiveHealthCheck() {
     timestamp: Date.now(),
     result,
   }
-
-  // Record health check performance
-  const totalTime = performance.now() - startTime
-  performanceMonitor.recordMetric({
-    endpoint: '/api/health',
-    method: 'GET',
-    responseTime: totalTime,
-    timestamp: new Date(),
-    statusCode: overallStatus === 'healthy' ? 200 : overallStatus === 'degraded' ? 207 : 503,
-  })
 
   return result
 }

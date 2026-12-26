@@ -75,7 +75,7 @@ services:
     networks: [bms]
     restart: unless-stopped
     healthcheck:
-      # 200 = healthy, 207 = degraded-but-alive (cold-start performance sampler)
+      # 200 = healthy, 207 = degraded-but-alive (slow database)
       test: ["CMD", "node", "-e", "require('http').get('http://localhost:3000/api/health', (r) => process.exit(r.statusCode === 200 || r.statusCode === 207 ? 0 : 1)).on('error', () => process.exit(1))"]
       interval: 30s
       timeout: 10s

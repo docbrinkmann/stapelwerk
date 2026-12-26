@@ -26,7 +26,7 @@ const postgresService: Service = {
     { name: 'POSTGRES_USER', description: 'Superuser name', required: false, secret: false, default: 'postgres' },
     { name: 'POSTGRES_DB', description: 'Default database', required: false, secret: false, default: 'app' },
   ],
-  volumes: [{ containerPath: '/var/lib/postgresql/data', description: 'Data dir', named: true }],
+  volumes: [{ containerPath: '/var/lib/postgresql', description: 'Data dir', named: true }],
   resourceRequirements: { cpu: '0.5', memory: '512' },
 }
 
@@ -96,8 +96,8 @@ describe('generateComposeWithSecrets — deployable nginx + postgres compose', (
     const volumeNames = Object.keys(doc.volumes)
     const pgVolume = volumeNames.find(v => v.includes('postgresql') && v.includes('data'))
     expect(pgVolume).toBeTruthy()
-    // The service references that named volume as `name:/var/lib/postgresql/data`.
-    expect(doc.services.postgresql.volumes).toContain(`${pgVolume}:/var/lib/postgresql/data`)
+    // The service references that named volume as `name:/var/lib/postgresql`.
+    expect(doc.services.postgresql.volumes).toContain(`${pgVolume}:/var/lib/postgresql`)
 
     // Bind mount for nginx config (not a top-level named volume).
     expect(doc.services.nginx.volumes.some((v: string) => v.startsWith('./') && v.endsWith(':/etc/nginx/conf.d'))).toBe(true)
@@ -344,6 +344,45 @@ describe('generateComposeWithSecrets — VPN kill-switch routing', () => {
     expect(doc.services.gluetun.devices).toEqual(['/dev/net/tun:/dev/net/tun'])
     expect(doc.services.gluetun.ports).toContain('8080:8080')
     expect(doc.services.gluetun.networks).toEqual(['appnet'])
+  })
+})
+
+// Postgres 18 moved its data directory. The volume has to sit on it for every tag, and it
+// has to keep its name, or an existing stack comes back with an empty database.
+describe('generateComposeWithSecrets — postgres data volume', () => {
+  const NEW = '/var/lib/postgresql'
+  const OLD = '/var/lib/postgresql/data'
+  it.each([
+    ['catalog tag (18)', NEW, undefined, {}, NEW],
+    ['18 with an old catalog row', OLD, undefined, {}, NEW],
+    ['override to 17', NEW, '17-alpine', {}, OLD],
+    ['override to 17 with an old catalog row', OLD, '17-alpine', {}, OLD],
+    ['18 with PGDATA inside the old path', NEW, undefined, { PGDATA: `${OLD}/pgdata` }, OLD],
+    ['17 with PGDATA in the new layout', NEW, '17', { PGDATA: `${NEW}/17/docker` }, NEW],
+  ])('%s', (_name, catalogPath, imageTag, environmentVariables, expected) => {
+    const stack = buildStack()
+    const pg = stack.services[0]
+    pg.service = { ...pg.service, volumes: [{ containerPath: catalogPath, named: true }] }
+    pg.configuration = { ...pg.configuration, imageTag, environmentVariables }
+    const doc = yamlParse(generateComposeWithSecrets(stack).yaml)
+    expect(doc.services.postgresql.volumes).toEqual([`postgresql_postgresql_data:${expected}`])
+    expect(doc.volumes).toHaveProperty('postgresql_postgresql_data')
+  })
+
+  it('puts a host path the user picked on the data directory too (compose: last mount on a path wins)', () => {
+    const stack = buildStack()
+    stack.services[0].configuration.volumeMounts = [{ hostPath: '/srv/pg', containerPath: OLD }]
+    const doc = yamlParse(generateComposeWithSecrets(stack).yaml)
+    expect(doc.services.postgresql.volumes.at(-1)).toBe(`/srv/pg:${NEW}`)
+  })
+
+  it('leaves other mounts and other images alone', () => {
+    const stack = buildStack()
+    stack.services[0].configuration.volumeMounts = [{ hostPath: '/srv/init', containerPath: '/docker-entrypoint-initdb.d' }]
+    stack.services[1].configuration.volumeMounts = [{ hostPath: '/srv/x', containerPath: OLD }]
+    const doc = yamlParse(generateComposeWithSecrets(stack).yaml)
+    expect(doc.services.postgresql.volumes).toContain('/srv/init:/docker-entrypoint-initdb.d')
+    expect(doc.services.nginx.volumes).toContain(`/srv/x:${OLD}`)
   })
 })
 

@@ -16,9 +16,13 @@ vi.mock('@/lib/deploy/remote-compose-executor', async (importOriginal) => {
   return { ...actual, runRemoteCompose: runRemoteComposeMock, resolveDeployKeyFile: () => '/fake/deploy-key' }
 })
 
+import { PrismaClient } from '@prisma/client'
+import { parse as parseYaml } from 'yaml'
 import { appRouter } from '@/server/root'
 import { createTRPCContext } from '@/server/trpc'
 import { createTestData } from '../helpers/test-data-factory'
+
+const prisma: any = new PrismaClient()
 
 async function createCaller(userId?: string) {
   const ctx = await createTRPCContext({ userId })
@@ -175,6 +179,59 @@ describe('Deployments: direct deploy to this server (deployStack/stopStack)', ()
     expect(runComposeMock.mock.calls[0][0].action).toBe('down')
     const settled = await waitForStatus(caller, job.id, 'succeeded')
     expect(settled.status).toBe('succeeded')
+  })
+
+  // Postgres takes POSTGRES_PASSWORD only when it creates its volume, and that
+  // volume outlives `down`: a new password on the next `up` locks everyone out.
+  it.each([
+    ['a stored configuration', true],
+    ['no configuration row yet', false],
+  ])('repeats the generated password on every deploy (%s)', async (_name, hasConfiguration) => {
+    const stack = await seedStackWithService(caller)
+    const [{ id: stackServiceId, services: service }] = stack.stack_services
+    await prisma.services.update({
+      where: { id: service.id },
+      data: { environmentVariables: JSON.stringify([{ name: 'DB_PASSWORD', required: true, secret: true }]) },
+    })
+    if (hasConfiguration) {
+      await prisma.stack_service_configurations.update({
+        where: { stackServiceId },
+        // '' is what the builder saves for a password the user left to us.
+        data: { environmentVariables: JSON.stringify({ DB_NAME: 'shop', DB_PASSWORD: '' }) },
+      })
+    } else {
+      await prisma.stack_service_configurations.deleteMany({ where: { stackServiceId } })
+    }
+
+    await caller.deployments.deployStack({ stackId: stack.id })
+    await caller.deployments.stopStack({ stackId: stack.id })
+    await caller.deployments.deployStack({ stackId: stack.id })
+
+    const env = runComposeMock.mock.calls.map(([call]) => parseYaml(call.composeYaml).services[service.slug].environment)
+    expect(env.map((e) => e.DB_PASSWORD)).toEqual(Array(3).fill(expect.stringMatching(/^[\w-]{32}$/)))
+    expect(new Set(env.map((e) => e.DB_PASSWORD)).size).toBe(1)
+
+    // The owner can look it up, and their own values are still there.
+    const { stack_services } = await caller.stacks.get({ id: stack.id })
+    const stored = JSON.parse(stack_services[0].stack_service_configurations.environmentVariables)
+    expect(stored).toEqual({ ...(hasConfiguration && { DB_NAME: 'shop' }), DB_PASSWORD: env[0].DB_PASSWORD })
+  })
+
+  // Side by side, `up` finds the old containers, reports success, and `down`
+  // then removes them: "Running" in the UI, nothing on the host.
+  it('starts a deploy right behind a stop only once the stop is done (Restart)', async () => {
+    const events: string[] = []
+    runComposeMock.mockImplementation(async ({ action }: any) => {
+      events.push(`${action} starts`)
+      await new Promise((r) => setTimeout(r, 30))
+      events.push(`${action} ends`)
+      return { exitCode: 0 }
+    })
+    const stack = await seedStackWithService(caller)
+    await caller.deployments.stopStack({ stackId: stack.id })
+    const job = await caller.deployments.deployStack({ stackId: stack.id })
+    await waitForStatus(caller, job.id, 'succeeded')
+    expect(events).toEqual(['down starts', 'down ends', 'up starts', 'up ends'])
   })
 
   it('listJobs returns the stack deployment history', async () => {

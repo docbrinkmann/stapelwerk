@@ -185,7 +185,7 @@ async function main() {
         { name: 'POSTGRES_USER', description: 'Superuser name', required: false, secret: false, default: 'postgres' },
         { name: 'POSTGRES_DB', description: 'Default database created on first start', required: false, secret: false, default: 'app' },
       ],
-      volumes: [{ containerPath: '/var/lib/postgresql/data', description: 'Database data directory', named: true }],
+      volumes: [{ containerPath: '/var/lib/postgresql', description: 'Database data directory', named: true }],
       resources: { cpu: 0.5, memory: 512 },
     },
     {

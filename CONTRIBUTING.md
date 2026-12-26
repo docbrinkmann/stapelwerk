@@ -33,7 +33,7 @@ nearest entry and adjust:
     { name: 'POSTGRES_PASSWORD', description: 'Superuser password', required: true, secret: true },
     { name: 'POSTGRES_USER', description: 'Superuser name', required: false, secret: false, default: 'postgres' },
   ],
-  volumes: [{ containerPath: '/var/lib/postgresql/data', description: 'Database data directory', named: true }],
+  volumes: [{ containerPath: '/var/lib/postgresql', description: 'Database data directory', named: true }],
   resources: { cpu: 0.5, memory: 512 },
 },
 ```

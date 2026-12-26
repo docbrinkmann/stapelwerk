@@ -64,7 +64,7 @@ services:
     secrets:
       - db_password
     volumes:
-      - postgres-data:/var/lib/postgresql/data
+      - postgres-data:/var/lib/postgresql
       - ../database/migrations:/docker-entrypoint-initdb.d:ro
     networks:
       - stapelwerk-network

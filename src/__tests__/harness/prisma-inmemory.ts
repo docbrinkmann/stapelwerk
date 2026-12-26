@@ -129,7 +129,8 @@ function collectRows(db: Record<string, AnyRecord[]>, group: string): AnyRecord[
 // the Prisma schema relations plus the aliases older tests use).
 // kind 'one': parent lookup via row[fk] === target.id
 // kind 'many': children lookup via child[fk] === row.id
-const RELATIONS: Record<string, Record<string, { group: string; kind: 'one' | 'many'; fk: string }>> = {
+// kind 'child': same lookup for a one-to-one relation, a single object or null
+const RELATIONS: Record<string, Record<string, { group: string; kind: 'one' | 'many' | 'child'; fk: string }>> = {
   services: {
     categories: { group: 'categories', kind: 'one', fk: 'categoryId' },
     category: { group: 'categories', kind: 'one', fk: 'categoryId' },
@@ -153,7 +154,7 @@ const RELATIONS: Record<string, Record<string, { group: string; kind: 'one' | 'm
     service: { group: 'services', kind: 'one', fk: 'serviceId' },
     services: { group: 'services', kind: 'one', fk: 'serviceId' },
     configurations: { group: 'stack_service_configurations', kind: 'many', fk: 'stackServiceId' },
-    stack_service_configurations: { group: 'stack_service_configurations', kind: 'many', fk: 'stackServiceId' },
+    stack_service_configurations: { group: 'stack_service_configurations', kind: 'child', fk: 'stackServiceId' },
   },
   stack_service_configurations: {
     stackService: { group: 'stack_services', kind: 'one', fk: 'stackServiceId' },
@@ -358,24 +359,24 @@ function makeDelegate(modelName: string, store: AnyRecord[], db?: Record<string,
       }
       return this.create({ data: create })
     },
-    async findUnique({ where, include }: AnyRecord = {}) {
+    async findUnique({ where, include, omit }: AnyRecord = {}) {
       const key = where && Object.keys(where)[0]
       if (!key) return null
       const val = where[key]
       const rec = store.find(r => r[key] === val) || null
-      return rec ? (include ? attachIncludes(rec, include, modelName, db) : rec) : null
+      return rec ? withoutOmitted(include ? attachIncludes(rec, include, modelName, db) : rec, omit) : null
     },
     async findFirst({ where, include, orderBy }: AnyRecord = {}) {
       const list = await this.findMany({ where, include, orderBy, take: 1 })
       return list[0] || null
     },
-    async findMany({ where, include, orderBy, take, skip }: AnyRecord = {}) {
+    async findMany({ where, include, omit, orderBy, take, skip }: AnyRecord = {}) {
       let rows = store.filter(r => matchesWhere(r, where))
       rows = applyOrder(rows, orderBy)
       if (typeof skip === 'number') rows = rows.slice(skip)
       if (typeof take === 'number') rows = rows.slice(0, take)
-      if (include) return rows.map(r => attachIncludes(r, include, modelName, db))
-      return rows
+      if (include) rows = rows.map(r => attachIncludes(r, include, modelName, db))
+      return rows.map(r => withoutOmitted(r, omit))
     },
     async update({ where, data, include }: AnyRecord = {}) {
       const key = where && Object.keys(where)[0]
@@ -440,6 +441,11 @@ function cryptoRandomId(): string {
   }
 }
 
+// Prisma's `omit: { field: true }`
+function withoutOmitted(row: AnyRecord, omit?: AnyRecord): AnyRecord {
+  return omit ? Object.fromEntries(Object.entries(row).filter(([key]) => !omit[key])) : row
+}
+
 // Attach includes for the known relations in RELATIONS (best-effort only).
 // Unknown relations are left absent, preserving the previous no-op behavior.
 // Supports `relation: true`, nested `{ include, orderBy }` and
@@ -476,7 +482,8 @@ function attachIncludes(row: AnyRecord, include: AnyRecord, modelName: string, d
     } else {
       let rows = collectRows(db, rel.group).filter(r => r[rel.fk] === row.id)
       rows = applyOrder([...rows], orderBy)
-      out[key] = rows.map(r => (nestedInclude ? attachIncludes(r, nestedInclude, rel.group, db) : { ...r }))
+      const children = rows.map(r => (nestedInclude ? attachIncludes(r, nestedInclude, rel.group, db) : { ...r }))
+      out[key] = rel.kind === 'child' ? children[0] ?? null : children
     }
   }
   return out

@@ -130,6 +130,29 @@ function volumeName(slug: string, containerPath: string, used: Set<string>): str
   return name;
 }
 
+const PG_ROOT = '/var/lib/postgresql';
+const PG_DATA = `${PG_ROOT}/data`;
+
+/** Images with the data layout of the official postgres image (read from their registry config). */
+const POSTGRES_IMAGE =
+  /^(docker\.io\/)?((library\/)?postgres|pgvector\/pgvector|postgis\/postgis|timescale\/timescaledb)$/;
+
+/**
+ * Where a postgres image keeps its data and which path it declares as its volume.
+ * Both moved in 18. A mount that misses the data directory stays empty: the data
+ * lands in an anonymous volume, and `docker compose down` + `up` starts a new
+ * database. Null for every other image.
+ */
+export function postgresPaths(imageStr: string): { dataDir: string; volume: string } | null {
+  const { image, tag } = parseImageRef(imageStr);
+  if (!POSTGRES_IMAGE.test(image)) return null;
+  // "18-alpine", "0.8.1-pg18". No number means latest, which has the new layout.
+  const major = (tag.match(/pg(\d+)/) ?? tag.match(/^(\d+)/))?.[1];
+  return major && Number(major) < 18
+    ? { dataDir: PG_DATA, volume: PG_DATA }
+    : { dataDir: `${PG_ROOT}/${major ?? '<major>'}/docker`, volume: PG_ROOT };
+}
+
 /** Known healthchecks keyed by service family. Returns undefined when unknown. */
 function healthcheckFor(
   slug: string,
@@ -300,19 +323,26 @@ export function generateComposeWithSecrets(
     // Volumes: catalog named volumes → `name:containerPath`; catalog binds →
     // `./name:containerPath`; plus any explicit user volume mounts.
     const volumeEntries: string[] = [];
+    // Postgres: the right mount follows the image tag and PGDATA, a fixed catalog
+    // path fits one tag only. The volume keeps its old name in both layouts, a new
+    // one would put an existing stack on an empty volume.
+    const pg = postgresPaths(image);
+    const pgMount = pg && `${environment.PGDATA || pg.dataDir}/`.startsWith(`${PG_DATA}/`) ? PG_DATA : PG_ROOT;
+    const isPgData = (path: string): boolean => pg !== null && (path === PG_ROOT || path === PG_DATA);
+    const mountPath = (path: string): string => (isPgData(path) ? pgMount : path);
     for (const vol of readVolumeMeta(service)) {
-      const name = volumeName(slug, vol.containerPath, usedVolumeNames);
+      const name = volumeName(slug, isPgData(vol.containerPath) ? PG_DATA : vol.containerPath, usedVolumeNames);
       if (vol.named) {
-        volumeEntries.push(`${name}:${vol.containerPath}`);
+        volumeEntries.push(`${name}:${mountPath(vol.containerPath)}`);
         topLevelVolumes[name] = {};
       } else {
-        volumeEntries.push(`./${name}:${vol.containerPath}`);
+        volumeEntries.push(`./${name}:${mountPath(vol.containerPath)}`);
       }
     }
     if (config.volumeMounts?.length) {
       for (const mount of config.volumeMounts) {
         volumeEntries.push(
-          `${mount.hostPath}:${mount.containerPath}${mount.readOnly ? ':ro' : ''}`
+          `${mount.hostPath}:${mountPath(mount.containerPath)}${mount.readOnly ? ':ro' : ''}`
         );
       }
     }

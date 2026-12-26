@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { describe, it, expect } from 'vitest';
 import { parse as parseYaml } from 'yaml';
 import { generateComposeWithSecrets } from '@/lib/stack-persistence';
@@ -33,7 +34,7 @@ const postgres: Service = {
     { name: 'POSTGRES_PASSWORD', description: 'Superuser password', required: true, secret: true },
     { name: 'POSTGRES_USER', description: 'Superuser name', required: false, secret: false, default: 'postgres' },
   ],
-  volumes: [{ containerPath: '/var/lib/postgresql/data', description: 'Data dir', named: true }],
+  volumes: [{ containerPath: '/var/lib/postgresql', description: 'Data dir', named: true }],
 };
 
 function stackWith(portMappings: { containerPort: number; hostPort: number }[]): PersistedStack {
@@ -76,5 +77,18 @@ describe('safety audit — builder seam (real compose generator)', () => {
     expect(audit.properties.find((p) => p.id === 'stateful-no-volume')?.status).toBe('pass');
     expect(audit.properties.find((p) => p.id === 'weak-secret')?.status).toBe('pass');
     expect(checks).toEqual([]);
+  });
+});
+
+describe('safety audit — this repo\'s own compose files', () => {
+  it.each([
+    'docker-compose.yml',
+    'docker-compose.dev.yml',
+    'docker-compose.selfhost.yml',
+    'docker-compose.prod.yml',
+    'docker/docker-compose.prod.yml',
+  ])('%s keeps its database', (file) => {
+    const audit = auditCompose(parseYaml(readFileSync(file, 'utf-8')));
+    expect(audit.properties.find((p) => p.id === 'stateful-no-volume')).toMatchObject({ status: 'pass' });
   });
 });

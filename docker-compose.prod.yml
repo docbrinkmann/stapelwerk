@@ -121,6 +121,7 @@ services:
       SMTP_PORT: ${SMTP_PORT:-2525}
       SMTP_USER: ${SMTP_USER:-}
       SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      SMTP_SECURE: ${SMTP_SECURE:-false}
       SMTP_IGNORE_TLS: ${SMTP_IGNORE_TLS:-false}
       SMTP_TLS_REJECT_UNAUTHORIZED: ${SMTP_TLS_REJECT_UNAUTHORIZED:-true}
       SMTP_FROM: ${SMTP_FROM:-Stapelwerk <noreply@stapelwerk.dev>}
@@ -239,7 +240,7 @@ services:
 
   # Public marketing landing (stapelwerk.dev) — static files only, no app surface.
   landing:
-    image: nginx:1.27-alpine
+    image: nginx:1.30-alpine
     restart: unless-stopped
     volumes:
       - ./landing:/usr/share/nginx/html:ro

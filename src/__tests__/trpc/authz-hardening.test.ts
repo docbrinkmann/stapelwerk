@@ -2,6 +2,7 @@ import { describe, it, expect, beforeEach } from 'vitest'
 import { PrismaClient } from '@prisma/client'
 import { createTRPCContext } from '@/server/trpc'
 import { appRouter } from '@/server/root'
+import { createTestData } from '../helpers/test-data-factory'
 
 const prisma: any = new PrismaClient()
 
@@ -53,5 +54,67 @@ describe('authorization hardening', () => {
     }
     // May fail later on harness/output-schema specifics, but never on the gate.
     expect(code).not.toBe('FORBIDDEN')
+  })
+})
+
+// Published stacks are open to everyone else for reading only, and neither the
+// stack's own variables nor a service's (a database password) come with them.
+describe('a public stack belongs to its owner', () => {
+  const SECRET = 'only-for-the-owner'
+  type Caller = Awaited<ReturnType<typeof userCaller>>
+  let serviceId: number
+  let otherServiceId: number
+
+  beforeEach(async () => {
+    await prisma.stack_service_configurations.deleteMany({})
+    await prisma.stack_services.deleteMany({})
+    await prisma.stacks.deleteMany({})
+    const suffix = Math.random().toString(36).slice(2, 8)
+    const category = await createTestData.category({ name: `Authz ${suffix}` })
+    serviceId = (await createTestData.service({ name: `Db ${suffix}`, categoryId: category.id })).id
+    otherServiceId = (await createTestData.service({ name: `App ${suffix}`, categoryId: category.id })).id
+    await prisma.stacks.create({
+      data: {
+        id: 'pub', name: 'Published', slug: 'published', description: 'd', userId: 'owner',
+        status: 'public', isPublic: true, isTemplate: true,
+        envVars: JSON.stringify([{ key: 'API_KEY', value: SECRET, isSecret: true }]),
+      },
+    })
+    await prisma.stack_services.create({ data: { id: 'pub-db', stackId: 'pub', serviceId, order: 1 } })
+    await prisma.stack_service_configurations.create({
+      data: {
+        id: 'pub-db-config', stackServiceId: 'pub-db', portMappings: '{}', volumeMounts: '{}', dependsOn: '[]',
+        environmentVariables: JSON.stringify({ POSTGRES_PASSWORD: SECRET }),
+      },
+    })
+  })
+
+  it.each<[string, (c: Caller) => Promise<unknown>]>([
+    ['update', (c) => c.stacks.update({ id: 'pub', name: 'Taken over' })],
+    ['delete', (c) => c.stacks.delete({ id: 'pub' })],
+    ['addService', (c) => c.stacks.addService({ stackId: 'pub', serviceId: otherServiceId })],
+    ['removeService', (c) => c.stacks.removeService({ stackId: 'pub', serviceId })],
+    ['updateServiceConfig', (c) => c.stacks.updateServiceConfig({ stackId: 'pub', serviceId, configuration: {} })],
+    ['submitForApproval', (c) => c.stacks.submitForApproval({ id: 'pub', description: 'Taken over' })],
+  ])('stacks.%s rejects everyone but the owner', async (_name, call) => {
+    await expect(call(await userCaller('intruder'))).rejects.toMatchObject({ code: 'FORBIDDEN' })
+  })
+
+  it('the owner can still change it', async () => {
+    const owner = await userCaller('owner')
+    await expect(owner.stacks.update({ id: 'pub', name: 'Renamed' })).resolves.toMatchObject({ name: 'Renamed' })
+  })
+
+  it.each<[string, (c: Caller) => Promise<unknown>]>([
+    ['community.getFeaturedStacks', (c) => c.community.getFeaturedStacks({})],
+    ['community.getPopularStacks', (c) => c.community.getPopularStacks({})],
+    ['community.searchStacks', (c) => c.community.searchStacks({ query: 'Published' })],
+    ['stacks.getPublicTemplates', (c) => c.stacks.getPublicTemplates({})],
+    ['stacks.getSharedStack', (c) => c.stacks.getSharedStack({ shareId: 'pub' })],
+    ['stacks.get', (c) => c.stacks.get({ id: 'pub' })],
+  ])('%s shows the stack without any variable value', async (_name, call) => {
+    const view = JSON.stringify(await call(await userCaller('intruder')))
+    expect(view).toContain('Published')
+    expect(view).not.toContain(SECRET)
   })
 })

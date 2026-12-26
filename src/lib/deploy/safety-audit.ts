@@ -12,8 +12,9 @@
  * Properties audited (all BY CONSTRUCTION, from the compose):
  *   - exposed-datastore-port : a database published to a non-loopback host port
  *     (":5432 left open on the host network" — the most common self-hosting breach).
- *   - stateful-no-volume     : a persistent datastore with no volume → data is
- *     lost on `docker compose down`/recreate.
+ *   - stateful-no-volume     : a persistent datastore with no volume, or a postgres
+ *     image whose volume misses the data directory → data is lost on
+ *     `docker compose down`/recreate.
  *   - weak-secret            : a secret env var left empty or at a known default
  *     (change_me, postgres, admin, …). Generated secrets are strong; this catches
  *     user overrides and imported/hand-edited compose.
@@ -26,11 +27,13 @@
  * CONTAINER ports (robust to unknown images, blind to a datastore on a
  * non-standard internal port); volume/secret detection is pattern-based (an
  * exotic store image, or secrets passed via `env_file:`/`secrets:`, are reported
- * as "not present", never as verified). The summary claims only what it checked.
+ * as "not present", never as verified). Whether a volume sits on the data
+ * directory is checked for the postgres images only. The summary claims only what
+ * it checked.
  */
 
 import { servicesFromCompose } from '@/lib/deploy/kill-switch-attestation';
-import { SECRET_PLACEHOLDER } from '@/lib/stack-persistence';
+import { SECRET_PLACEHOLDER, postgresPaths } from '@/lib/stack-persistence';
 
 export type AuditVerdict = 'pass' | 'fail' | 'warn' | 'skip';
 export type PropertyStatus = 'pass' | 'fail' | 'warn' | 'not-applicable';
@@ -89,7 +92,7 @@ const DATASTORE_PORTS = new Set([
  * Caches (redis/memcached) are excluded: running them ephemerally is valid.
  * Admin UIs (mongo-express, …) are excluded below even though their name matches. */
 const PERSISTENT_STORE_PATTERNS = [
-  'postgres', 'mysql', 'mariadb', 'mongo', 'elasticsearch', 'opensearch',
+  'postgres', 'pgvector', 'postgis', 'mysql', 'mariadb', 'mongo', 'elasticsearch', 'opensearch',
   'clickhouse', 'neo4j', 'cassandra', 'scylla', 'couchdb', 'influxdb',
   'cockroach', 'timescale', 'questdb', 'rethinkdb', 'mssql', 'db2',
 ];
@@ -213,6 +216,72 @@ function auditExposedDatastorePort(parsed: unknown): AuditProperty {
   return { id: 'exposed-datastore-port', title: 'No datastore exposed on the host network', status, findings };
 }
 
+/** A service's inline `environment`, from the map or the list form. */
+function envEntries(service: unknown): Array<[string, string]> {
+  const env = (service as { environment?: unknown } | undefined)?.environment;
+  const entries: Array<[string, string]> = [];
+  if (Array.isArray(env)) {
+    for (const e of env) {
+      if (typeof e === 'string' && e.includes('=')) {
+        const i = e.indexOf('=');
+        entries.push([e.slice(0, i), e.slice(i + 1)]);
+      }
+    }
+  } else if (env && typeof env === 'object') {
+    for (const [k, v] of Object.entries(env as Record<string, unknown>)) {
+      entries.push([k, v == null ? '' : String(v)]);
+    }
+  }
+  return entries;
+}
+
+/**
+ * Container paths a service keeps on a named volume or host path. An entry without
+ * a source is an anonymous volume (or tmpfs), which does not survive `down`.
+ */
+function persistentMounts(volumes: unknown): string[] {
+  const targets: string[] = [];
+  for (const entry of Array.isArray(volumes) ? volumes : []) {
+    if (entry && typeof entry === 'object') {
+      const { source, target } = entry as { source?: unknown; target?: unknown };
+      if (source && typeof target === 'string') targets.push(target);
+      continue;
+    }
+    const parts = String(entry).split(':');
+    if (!parts[parts.length - 1].includes('/')) parts.pop(); // mode: ":ro", ":rw,z"
+    if (parts.length > 1) targets.push(parts[parts.length - 1]);
+  }
+  return targets.map((t) => t.replace(/\/+$/, ''));
+}
+
+/** True when a mount keeps `dataDir`. The image's own anonymous volume beats a mount further up. */
+function keepsDataDir(mounts: string[], dataDir: string, imageVolume: string): boolean {
+  const [deepest] = [imageVolume, ...mounts]
+    .filter((m) => `${dataDir}/`.startsWith(`${m}/`))
+    .sort((a, b) => b.length - a.length);
+  return deepest !== undefined && mounts.includes(deepest);
+}
+
+/** The finding for a postgres image whose volumes miss its data directory, else null. */
+function postgresVolumeFinding(service: string, image: string, def: unknown, mounts: string[]): AuditFinding | null {
+  const paths = postgresPaths(image);
+  if (!paths) return null;
+  const raw = envEntries(def).find(([key]) => key === 'PGDATA')?.[1];
+  const variable = Boolean(raw?.includes('$')); // "${PGDATA:-…}" can't be resolved here
+  const pgdata = variable ? undefined : raw || undefined;
+  const dataDir = pgdata ?? paths.dataDir;
+  if (keepsDataDir(mounts, dataDir, paths.volume)) return null;
+  const hidden = variable || (!pgdata && (def as { env_file?: unknown }).env_file !== undefined);
+  return {
+    service,
+    verdict: variable ? 'warn' : 'fail',
+    detail:
+      `keeps its data in ${dataDir}${hidden ? ' (unless PGDATA is set outside this file)' : ''}, which is ` +
+      `not on a named volume or host path — after \`docker compose down\` and \`up\` the database is empty; ` +
+      `mount the volume on ${pgdata ?? paths.volume}. Already running? Take a pg_dump before you change the mount`,
+  };
+}
+
 function auditStatefulNoVolume(parsed: unknown): AuditProperty {
   const raw = rawServices(parsed);
   const findings: AuditFinding[] = [];
@@ -220,10 +289,12 @@ function auditStatefulNoVolume(parsed: unknown): AuditProperty {
     const id = `${s.service} ${s.image}`;
     if (!matchesAny(id, PERSISTENT_STORE_PATTERNS)) continue;
     if (matchesAny(id, ADMIN_UI_PATTERNS)) continue; // stateless GUI, not a store
-    const vols = (raw[s.service] as { volumes?: unknown } | undefined)?.volumes;
-    const hasVolume = Array.isArray(vols) && vols.length > 0;
-    if (hasVolume) {
-      findings.push({ service: s.service, verdict: 'pass', detail: 'has a persistent volume' });
+    const mounts = persistentMounts((raw[s.service] as { volumes?: unknown } | undefined)?.volumes);
+    if (mounts.length > 0) {
+      findings.push(
+        postgresVolumeFinding(s.service, s.image, raw[s.service], mounts) ??
+          { service: s.service, verdict: 'pass', detail: 'has a persistent volume' },
+      );
     } else {
       findings.push({
         service: s.service,
@@ -239,21 +310,7 @@ function auditWeakSecret(parsed: unknown): AuditProperty {
   const raw = rawServices(parsed);
   const findings: AuditFinding[] = [];
   for (const s of servicesFromCompose(parsed)) {
-    const env = (raw[s.service] as { environment?: unknown } | undefined)?.environment;
-    const entries: Array<[string, string]> = [];
-    if (Array.isArray(env)) {
-      for (const e of env) {
-        if (typeof e === 'string' && e.includes('=')) {
-          const i = e.indexOf('=');
-          entries.push([e.slice(0, i), e.slice(i + 1)]);
-        }
-      }
-    } else if (env && typeof env === 'object') {
-      for (const [k, v] of Object.entries(env as Record<string, unknown>)) {
-        entries.push([k, v == null ? '' : String(v)]);
-      }
-    }
-    for (const [key, value] of entries) {
+    for (const [key, value] of envEntries(raw[s.service])) {
       if (!SECRET_KEY_RE.test(key)) continue;
       if (value === SECRET_PLACEHOLDER) continue; // masked view — can't judge
       if (KNOWN_WEAK.has(value.toLowerCase())) {

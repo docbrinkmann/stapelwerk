@@ -93,7 +93,7 @@ const DeleteResponseSchema = z.object({
   success: z.boolean()
 });
 
-// Helper function to validate stack ownership
+// Read access only: the owner, or anyone once the stack is public.
 const validateStackOwnership = async (stackId: string, userId: string, prisma: any) => {
   const stack = await prisma.stacks.findUnique({
     where: { id: stackId },
@@ -120,7 +120,7 @@ const validateStackOwnership = async (stackId: string, userId: string, prisma: a
 
 type StackEnvVar = { key: string; value: string; isSecret: boolean };
 
-// Env vars can be secrets, so require ownership even for public stacks.
+// Writes and env vars (they can be secrets) need the owner, even on public stacks.
 const requireStackOwnerStrict = async (stackId: string, userId: string, prisma: any) => {
   const stack = await prisma.stacks.findUnique({
     where: { id: stackId },
@@ -323,6 +323,7 @@ export const stacksRouter = createTRPCRouter({
 
         const stack = await ctx.prisma.stacks.findUnique({
           where: { id },
+          omit: { envVars: true }, // owner-only, see getEnvVars
           include: {
             stack_services: {
               include: {
@@ -349,7 +350,7 @@ export const stacksRouter = createTRPCRouter({
 
         // Env vars can hold secrets. A non-owner reaching this via the public
         // path must not see their values (was a cleartext secret leak for any
-        // published stack). Owner-only fields like envVars are unaffected.
+        // published stack).
         if (!isOwner) {
           for (const ss of stack.stack_services ?? []) {
             if (ss.stack_service_configurations) {
@@ -528,7 +529,7 @@ export const stacksRouter = createTRPCRouter({
         const userId = ctx.userId!;
         const { id, name, description, services, isPublic, status } = input;
 
-        await validateStackOwnership(id, userId, ctx.prisma);
+        await requireStackOwnerStrict(id, userId, ctx.prisma);
 
         // Update stack in a transaction
         const updatedStack = await ctx.prisma.$transaction(async (tx) => {
@@ -643,7 +644,7 @@ export const stacksRouter = createTRPCRouter({
         const userId = ctx.userId!;
         const { id } = input;
 
-        await validateStackOwnership(id, userId, ctx.prisma);
+        await requireStackOwnerStrict(id, userId, ctx.prisma);
 
         // Delete stack (cascade will handle related records)
         await ctx.prisma.stacks.delete({
@@ -673,7 +674,7 @@ export const stacksRouter = createTRPCRouter({
         const userId = ctx.userId!;
         const { stackId, serviceId, configuration, order } = input;
 
-        await validateStackOwnership(stackId, userId, ctx.prisma);
+        await requireStackOwnerStrict(stackId, userId, ctx.prisma);
 
         // Verify service exists
         const serviceExists = await ctx.prisma.services.findUnique({
@@ -783,7 +784,7 @@ export const stacksRouter = createTRPCRouter({
         const userId = ctx.userId!;
         const { stackId, serviceId } = input;
 
-        await validateStackOwnership(stackId, userId, ctx.prisma);
+        await requireStackOwnerStrict(stackId, userId, ctx.prisma);
 
         // Find stack service
         const stackService = await ctx.prisma.stack_services.findFirst({
@@ -828,7 +829,7 @@ export const stacksRouter = createTRPCRouter({
         const userId = ctx.userId!;
         const { stackId, serviceId, configuration } = input;
 
-        await validateStackOwnership(stackId, userId, ctx.prisma);
+        await requireStackOwnerStrict(stackId, userId, ctx.prisma);
 
         // Find stack service
         const stackService = await ctx.prisma.stack_services.findFirst({
@@ -943,6 +944,7 @@ export const stacksRouter = createTRPCRouter({
             ...filters,
             ...cursorCondition
           },
+          omit: { envVars: true },
           include: {
             stack_services: {
               include: {
@@ -1005,7 +1007,7 @@ export const stacksRouter = createTRPCRouter({
         const userId = ctx.userId!;
         const { id, description } = input;
 
-        await validateStackOwnership(id, userId, ctx.prisma);
+        await requireStackOwnerStrict(id, userId, ctx.prisma);
 
         // Check current stack status
         const currentStack = await ctx.prisma.stacks.findUnique({

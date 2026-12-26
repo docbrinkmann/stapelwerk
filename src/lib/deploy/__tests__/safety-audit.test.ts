@@ -89,8 +89,43 @@ describe('auditCompose — stateful without volume', () => {
   });
 
   it('passes when the datastore has a volume', () => {
-    const v = auditCompose({ services: { db: { image: 'postgres:18-alpine', volumes: ['pgdata:/var/lib/postgresql/data'] } } });
+    const v = auditCompose({ services: { db: { image: 'postgres:18-alpine', volumes: ['pgdata:/var/lib/postgresql'] } } });
     expect(propStatus(v, 'stateful-no-volume')).toBe('pass');
+  });
+
+  // The postgres images moved their data directory in 18. A volume on the wrong side of
+  // that move stays empty and `docker compose down` + `up` starts with a new database.
+  it.each([
+    ['18, volume on the old path', { image: 'postgres:18-alpine', volumes: ['d:/var/lib/postgresql/data'] }, 'fail'],
+    ['latest, volume on the old path', { image: 'postgres', volumes: ['./pg:/var/lib/postgresql/data/'] }, 'fail'],
+    ['pgvector 18, volume on the old path', { image: 'pgvector/pgvector:0.8.1-pg18', volumes: ['d:/var/lib/postgresql/data:rw'] }, 'fail'],
+    ['17, volume on the parent path', { image: 'docker.io/library/postgres:17', volumes: ['d:/var/lib/postgresql'] }, 'fail'],
+    ['18, long volume form on the old path', { image: 'postgres:18', volumes: [{ type: 'volume', source: 'd', target: '/var/lib/postgresql/data' }] }, 'fail'],
+    ['18, only an init script mounted', { image: 'postgres:18', volumes: ['./init.sql:/docker-entrypoint-initdb.d/init.sql:ro'] }, 'fail'],
+    ['18, PGDATA outside every volume', { image: 'postgres:18', volumes: ['d:/var/lib/postgresql'], environment: ['PGDATA=/pgdata'] }, 'fail'],
+    ['18, old path with an env_file', { image: 'postgres:18', volumes: ['d:/var/lib/postgresql/data'], env_file: '.env' }, 'fail'],
+    ['18, old path with PGDATA from a variable', { image: 'postgres:18', volumes: ['d:/var/lib/postgresql/data'], environment: { PGDATA: '${PGDATA}' } }, 'warn'],
+    ['18, volume on the parent path', { image: 'postgres:18', volumes: ['${DIR:-./pg}:/var/lib/postgresql'] }, 'pass'],
+    ['18, volume on the exact data directory', { image: 'postgres:18', volumes: ['d:/var/lib/postgresql/18/docker'] }, 'pass'],
+    ['18, PGDATA inside the volume', { image: 'postgres:18', volumes: ['d:/var/lib/postgresql/data'], environment: { PGDATA: '/var/lib/postgresql/data/pgdata' } }, 'pass'],
+    ['17, volume on the old path', { image: 'postgres:17-alpine', volumes: ['d:/var/lib/postgresql/data'] }, 'pass'],
+    ['17, PGDATA moved next to the declared volume', { image: 'postgres:17', volumes: ['d:/var/lib/postgresql'], environment: { PGDATA: '/var/lib/postgresql/17/docker' } }, 'pass'],
+    ['an image with its own layout', { image: 'bitnami/postgresql:18', volumes: ['d:/bitnami/postgresql'] }, 'pass'],
+  ])('postgres %s → %s', (_name, db, expected) => {
+    expect(propStatus(auditCompose({ services: { db } }), 'stateful-no-volume')).toBe(expected);
+  });
+
+  it('tells where the postgres volume belongs and to dump a running database first', () => {
+    const v = auditCompose({ services: { db: { image: 'postgres:18', volumes: ['d:/var/lib/postgresql/data'] } } });
+    const detail = v.properties.find((p) => p.id === 'stateful-no-volume')?.findings[0].detail;
+    expect(detail).toContain('/var/lib/postgresql/18/docker');
+    expect(detail).toMatch(/mount the volume on \/var\/lib\/postgresql(?!\/)/);
+    expect(detail).toContain('pg_dump');
+  });
+
+  it('fails an anonymous volume: `docker compose down` orphans it', () => {
+    const v = auditCompose({ services: { db: { image: 'mysql:8.0', volumes: ['/var/lib/mysql'] } } });
+    expect(propStatus(v, 'stateful-no-volume')).toBe('fail');
   });
 
   it('excludes caches (redis) — ephemeral is a valid choice', () => {
@@ -161,7 +196,7 @@ describe('auditCompose — roll-up', () => {
   it('is pass for a clean stack and lists no failures', () => {
     const v = auditCompose({
       services: {
-        db: { image: 'postgres:18-alpine', volumes: ['d:/var/lib/postgresql/data'], environment: { POSTGRES_PASSWORD: 'Xk9-mQ2pLw7Z_aB3' } },
+        db: { image: 'postgres:18-alpine', volumes: ['d:/var/lib/postgresql'], environment: { POSTGRES_PASSWORD: 'Xk9-mQ2pLw7Z_aB3' } },
         web: { image: 'nginx:1.27-alpine' },
       },
     });
