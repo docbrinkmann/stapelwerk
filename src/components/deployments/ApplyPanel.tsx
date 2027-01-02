@@ -7,7 +7,6 @@ import './ApplyPanel.css'
 interface ApplyPanelProps {
   stackId?: string
   targetId?: string
-  artifactId?: string
   title?: string
   className?: string
   onViewCi?: () => void
@@ -16,7 +15,6 @@ interface ApplyPanelProps {
 export const ApplyPanel: React.FC<ApplyPanelProps> = ({
   stackId,
   targetId,
-  artifactId,
   title,
   className = '',
   onViewCi,
@@ -30,16 +28,9 @@ export const ApplyPanel: React.FC<ApplyPanelProps> = ({
     try {
       setCreating(true)
       setError(null)
-      // Create apply job
-      const job = await (api as any).deployments.createJob.mutate({
-        mode: 'apply',
-        stackId,
-        targetId,
-        artifactId,
-      })
+      // Runs in the background; its logs show up in the panel
+      const job = await (api as any).deployments.deployStack.mutate({ stackId, targetId })
       setJobId(job.id)
-      // Start apply (orchestrated async; logs will show up in panel)
-      await (api as any).deployments.startApply.mutate({ id: job.id })
     } catch (e: any) {
       setError(e?.message || t('ops.applyJobFailed'))
     } finally {
@@ -56,9 +47,9 @@ export const ApplyPanel: React.FC<ApplyPanelProps> = ({
             type="button"
             className="apply-btn"
             onClick={createAndStart}
-            disabled={creating}
+            disabled={creating || !stackId}
           >
-            {creating ? t('ops.starting') : t('ops.createStartApply')}
+            {creating ? t('ops.starting') : t('common.deploy')}
           </button>
         </div>
       </div>

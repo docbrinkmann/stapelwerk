@@ -1,93 +1,82 @@
 'use client'
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { useParams } from 'next/navigation'
 import { useSession } from 'next-auth/react'
-import { trpc } from '@/trpc/react-client'
 import { Card, CardContent } from '@/components/ui/card'
-import { LogViewer, type LogEntry, type LogLevel } from '@/components/logs/log-viewer'
+import { LogViewer, type LogEntry } from '@/components/logs/log-viewer'
 import { useT } from '@/lib/i18n/client'
+import type { MessageKey } from '@/lib/i18n/messages'
 
 const WS_BASE = process.env.NEXT_PUBLIC_WS_URL ?? 'ws://localhost:3001'
+const MAX_LINES = 1000
+const RETRY_MS = 3000
+const NO_PLACE_RETRY_MS = 30_000 // the places of connections that vanished come free within a minute
+
+/** Why nothing comes, by the server's error code. */
+const PROBLEMS: Record<string, MessageKey> = {
+  PLAN_LIMIT: 'ops.logsPlan',
+  TOO_MANY_STREAMS: 'ops.logsTooMany',
+  DOCKER_UNAVAILABLE: 'ops.logsNoDocker',
+}
 
 export default function StackLogsPage() {
   const t = useT()
-  const params = useParams()
-  const stackId = params.stackId as string
+  const stackId = useParams().stackId as string
   const { data: session } = useSession()
-  const userId = (session?.user as any)?.id as string | undefined
+  const userId = (session?.user as { id?: string } | undefined)?.id
 
-  const [liveLogs, setLiveLogs] = useState<LogEntry[]>([])
+  const [logs, setLogs] = useState<LogEntry[]>([])
   const [isStreaming, setIsStreaming] = useState(false)
-  const wsRef = useRef<WebSocket | null>(null)
+  const [state, setState] = useState<MessageKey>('ops.logsConnecting')
 
-  // Persisted logs from the database (deployment history)
-  const logsQuery = trpc.logs.list.useQuery(
-    { stackId, limit: 200 },
-    { enabled: !!stackId, staleTime: 30 * 1000, retry: false }
-  )
-
-  // Live stream over the WebSocket server
   useEffect(() => {
     if (!userId || !stackId) return
+    let ws: WebSocket
+    let retry: ReturnType<typeof setTimeout>
 
-    const ws = new WebSocket(`${WS_BASE}/ws?userId=${encodeURIComponent(userId)}`)
-    wsRef.current = ws
+    const connect = (): void => {
+      ws = new WebSocket(`${WS_BASE}/ws?userId=${encodeURIComponent(userId)}`)
 
-    ws.onopen = () => {
-      setIsStreaming(true)
-      ws.send(JSON.stringify({
-        type: 'subscribe',
-        payload: { channel: 'logs', stackId },
-        timestamp: Date.now(),
-      }))
-    }
+      ws.onopen = () => {
+        setLogs([]) // the server begins with the last lines again
+        ws.send(JSON.stringify({ type: 'subscribe', payload: { channel: 'logs', stackId }, timestamp: Date.now() }))
+      }
 
-    ws.onmessage = event => {
-      try {
-        const msg = JSON.parse(event.data)
-        if (msg.type === 'logs' && Array.isArray(msg.payload?.entries)) {
-          const entries: LogEntry[] = msg.payload.entries.map((e: any) => ({
-            id: e.id ?? crypto.randomUUID(),
-            timestamp: new Date(e.timestamp),
-            level: (e.level ?? 'info') as LogLevel,
-            message: e.message ?? '',
-            source: e.source,
-            metadata: e.metadata ?? undefined,
-          }))
-          setLiveLogs(prev => [...prev, ...entries].slice(-1000))
+      ws.onmessage = ({ data }) => {
+        const { type, payload } = JSON.parse(data)
+        if (type === 'logs') {
+          setIsStreaming(payload.containers > 0)
+          setState(payload.containers > 0 ? 'ops.logsNoOutputYet' : 'ops.logsNoContainers')
+          setLogs((before) => [
+            ...before,
+            ...payload.entries.map((entry: LogEntry) => ({ ...entry, timestamp: new Date(entry.timestamp) })),
+          ].slice(-MAX_LINES))
+        } else if (type === 'error') {
+          setIsStreaming(false)
+          setState(PROBLEMS[payload.code] ?? 'ops.logsUnavailable')
+          if (payload.code === 'TOO_MANY_STREAMS') retry = setTimeout(() => ws.close(), NO_PLACE_RETRY_MS)
         }
-      } catch {
-        // ignore malformed frames
+      }
+
+      ws.onclose = ({ code }) => {
+        setIsStreaming(false)
+        if (code === 4401) return setState('ops.logsSignedOut')
+        setState('ops.logsUnreachable')
+        retry = setTimeout(connect, RETRY_MS)
       }
     }
-
-    ws.onclose = () => setIsStreaming(false)
-    ws.onerror = () => setIsStreaming(false)
+    connect()
 
     return () => {
+      clearTimeout(retry)
+      ws.onclose = null
       ws.close()
-      wsRef.current = null
+      setIsStreaming(false)
     }
   }, [userId, stackId])
 
-  // Merge persisted (oldest-first) and live logs
-  const logs: LogEntry[] = useMemo(() => {
-    const persisted = (logsQuery.data?.logs ?? [])
-      .map((l: any): LogEntry => ({
-        id: l.id,
-        timestamp: new Date(l.timestamp),
-        level: l.level as LogLevel,
-        message: l.message,
-        source: l.source ?? undefined,
-        metadata: (l.metadata as Record<string, unknown> | null) ?? undefined,
-      }))
-      .reverse()
-    const seen = new Set(persisted.map((l: LogEntry) => l.id))
-    return [...persisted, ...liveLogs.filter(l => !seen.has(l.id))]
-  }, [logsQuery.data, liveLogs])
-
-  const handleClear = useCallback(() => setLiveLogs([]), [])
+  const handleClear = useCallback(() => setLogs([]), [])
 
   return (
     <div className="flex h-full flex-col space-y-6">
@@ -98,12 +87,12 @@ export default function StackLogsPage() {
         </p>
       </div>
 
-      <Card className="flex-1 overflow-hidden">
+      <Card className="overflow-hidden">
         <CardContent className="h-[560px] p-0">
           <LogViewer
             logs={logs}
-            isLoading={logsQuery.isLoading}
             isStreaming={isStreaming}
+            emptyText={t(state)}
             onClear={handleClear}
           />
         </CardContent>

@@ -15,6 +15,7 @@ const h = vi.hoisted(() => ({
     updatedAt: new Date('2026-07-02').toISOString(),
     stack_services: [
       { id: 'ss1', services: { name: 'nginx', dockerImage: 'nginx:latest' } },
+      { id: 'ss2', services: { name: 'redis', dockerImage: 'redis:7' }, stack_service_configurations: { imageTag: '8' } },
     ],
   },
   jobs: [] as Array<Record<string, unknown>>,
@@ -60,6 +61,12 @@ describe('StackOverviewPage', () => {
     render(<StackOverviewPage />)
     fireEvent.click(screen.getByRole('button', { name: /^stop$/i }))
     expect(h.stopMutate).toHaveBeenCalledWith(expect.objectContaining({ stackId: 's1' }))
+  })
+
+  it('names the version that runs, not the catalog one', () => {
+    render(<StackOverviewPage />)
+    expect(screen.getByText('nginx:latest')).toBeInTheDocument()
+    expect(screen.getByText('redis:8')).toBeInTheDocument()
   })
 
   it('shows real deployment status, not a hardcoded "Healthy"', () => {

@@ -12,7 +12,6 @@ interface ApplyModalProps {
   onClose: () => void;
   stackId?: string;
   targetId?: string;
-  artifactId?: string;
 }
 
 export const ApplyModal: React.FC<ApplyModalProps> = ({
@@ -20,7 +19,6 @@ export const ApplyModal: React.FC<ApplyModalProps> = ({
   onClose,
   stackId: initialStackId,
   targetId: initialTargetId,
-  artifactId,
 }) => {
   const t = useT();
   const [selectedTargetId, setSelectedTargetId] = useState<string | undefined>(initialTargetId);
@@ -30,7 +28,7 @@ export const ApplyModal: React.FC<ApplyModalProps> = ({
   const [showCreateTarget, setShowCreateTarget] = useState(false);
   const [newTargetName, setNewTargetName] = useState('');
   const [newTargetProvider, setNewTargetProvider] = useState('self-managed');
-  const [newTargetType, setNewTargetType] = useState<'kubernetes' | 'docker'>('kubernetes');
+  const [newTargetType, setNewTargetType] = useState<'kubernetes' | 'docker'>('docker');
   const [newTargetConfig, setNewTargetConfig] = useState('');
   // Direct-deploy location: local Docker socket (default) or a remote SSH host.
   const [newTargetLocation, setNewTargetLocation] = useState<'local' | 'remote'>('local');
@@ -149,7 +147,7 @@ export const ApplyModal: React.FC<ApplyModalProps> = ({
       setShowCreateTarget(false);
       setNewTargetName('');
       setNewTargetProvider('self-managed');
-      setNewTargetType('kubernetes');
+      setNewTargetType('docker');
       setNewTargetConfig('');
       setNewTargetLocation('local');
       setNewTargetHost('');
@@ -522,7 +520,7 @@ export const ApplyModal: React.FC<ApplyModalProps> = ({
             )}
           </div>
 
-          <ApplyPanel stackId={selectedStackId} targetId={selectedTargetId} artifactId={artifactId} onViewCi={() => setShowCiPanel(true)} />
+          <ApplyPanel stackId={selectedStackId} targetId={selectedTargetId} onViewCi={() => setShowCiPanel(true)} />
         </div>
       </DialogContent>
     </Dialog>

@@ -31,6 +31,7 @@ export { customRender as render }
 export const createMockContext = () => {
   const stackServices = { findMany: vi.fn() }
   const prisma = {
+    stacks: { findUnique: async () => ({ userId: 'test-user', isPublic: false }) },
     stack_services: stackServices,
     stackService: stackServices,
     services: { findUnique: vi.fn(), findMany: vi.fn(), count: vi.fn() },

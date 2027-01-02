@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import { TRPCError } from '@trpc/server'
-import { createTRPCRouter, publicProcedure, adminProcedure } from '../trpc'
+import { createTRPCRouter, publicProcedure, adminProcedure, isAdmin } from '../trpc'
 import { cacheService } from '@/lib/cache/cache-service'
 import {
   CategoryCreateSchema,
@@ -514,12 +514,8 @@ export const categoriesRouter = createTRPCRouter({
           categoryId
         }
         
-        if (status) {
-          filters.status = status
-        } else {
-          // Default to only show approved services for public endpoint
-          filters.status = 'approved'
-        }
+        // Visitors see the approved catalog, whatever status they ask for
+        filters.status = (isAdmin(ctx) && status) || 'approved'
 
         // Handle search
         let searchConditions = {}

@@ -4,11 +4,9 @@ import { createTRPCRouter, publicProcedure, protectedProcedure } from '../trpc';
 import { 
   StackCreateSchema, 
   StackUpdateSchema,
-  StackEnvVarSchema,
-  StackPortMappingSchema,
-  StackVolumeMountSchema,
-  StackDependenciesSchema,
-  StackStatus 
+  StackConfigurationSchema,
+  StackStatus,
+  type StackConfiguration
 } from '@/lib/validation/stack-schemas';
 import { StackUtils } from '@/lib/database/stack-utils';
 import { deriveDifficulty, deriveTags, templateCategoryFilter } from '@/lib/shared-stack';
@@ -20,15 +18,26 @@ import { effectivePlan, assertStackLimit } from '@/lib/billing/enforcement';
 import { backToReview } from '../utils/template-review';
 import crypto from 'crypto';
 
-// Define StackServiceConfigurationSchema locally
-const StackServiceConfigurationSchema = z.object({
-  environmentVariables: StackEnvVarSchema.optional(),
-  portMappings: StackPortMappingSchema.optional(),
-  volumeMounts: StackVolumeMountSchema.optional(),
-  dependsOn: StackDependenciesSchema.optional(),
-  // Optional docker network_mode, e.g. "service:gluetun" (VPN kill-switch).
-  networkMode: z.string().max(128).optional()
+/** A configuration as its row. Every way to save one goes through here, so none can forget a field. */
+const configurationRow = (c: StackConfiguration = {}) => ({
+  environmentVariables: JSON.stringify(c.environmentVariables ?? {}),
+  portMappings: JSON.stringify(c.portMappings ?? {}),
+  volumeMounts: JSON.stringify(c.volumeMounts ?? {}),
+  dependsOn: JSON.stringify(c.dependsOn ?? []),
+  networkMode: c.networkMode ?? null,
+  imageTag: c.imageTag ?? null,
+  updatedAt: new Date()
 });
+
+/** Says what is wrong in words: a schema error reaches the user as "VALIDATION_ERROR" only. */
+const assertConfigurations = (configurations: Array<StackConfiguration | undefined>): void => {
+  for (const configuration of configurations) {
+    const { errors } = StackServiceConfigValidator.validateServiceConfiguration(configuration ?? {});
+    if (errors.length > 0) {
+      throw new TRPCError({ code: 'BAD_REQUEST', message: `Validation error: ${errors[0].message}` });
+    }
+  }
+};
 
 // Input schemas for stack endpoints
 const StackListInputSchema = z.object({
@@ -53,7 +62,7 @@ const StackDeleteInputSchema = z.object({
 const StackAddServiceInputSchema = z.object({
   stackId: z.string().min(1),
   serviceId: z.number().int().positive(),
-  configuration: StackServiceConfigurationSchema.optional(),
+  configuration: StackConfigurationSchema.optional(),
   order: z.number().int().positive().optional()
 });
 
@@ -65,7 +74,7 @@ const StackRemoveServiceInputSchema = z.object({
 const StackUpdateServiceConfigInputSchema = z.object({
   stackId: z.string().min(1),
   serviceId: z.number().int().positive(),
-  configuration: StackServiceConfigurationSchema
+  configuration: StackConfigurationSchema
 });
 
 const StackSubmitForApprovalInputSchema = z.object({
@@ -349,13 +358,13 @@ export const stacksRouter = createTRPCRouter({
           });
         }
 
-        // Env vars can hold secrets. A non-owner reaching this via the public
-        // path must not see their values (was a cleartext secret leak for any
-        // published stack).
+        // Env vars can hold secrets, folder names tell about their owner. A
+        // non-owner reaching this via the public path gets neither.
         if (!isOwner) {
           for (const ss of stack.stack_services ?? []) {
             if (ss.stack_service_configurations) {
               ss.stack_service_configurations.environmentVariables = '{}';
+              ss.stack_service_configurations.volumeMounts = '{}';
             }
           }
         }
@@ -394,23 +403,7 @@ export const stacksRouter = createTRPCRouter({
         const slugGenerator = new StackSlugGenerator(ctx.prisma);
         const slug = await slugGenerator.generateUniqueSlug(name);
 
-        // Validate service configurations if provided
-        if (services.length > 0) {
-          for (const service of services) {
-            if (service.configuration) {
-              const validation = StackServiceConfigValidator.validateServiceConfiguration(
-                service.configuration
-              );
-              
-              if (validation.errors.length > 0) {
-                throw new TRPCError({
-                  code: 'BAD_REQUEST',
-                  message: `Validation error: ${validation.errors[0].message}`
-                });
-              }
-            }
-          }
-        }
+        assertConfigurations(services.map((service) => service.configuration));
 
         // Create stack with services in a transaction
         const stack = await ctx.prisma.$transaction(async (tx) => {
@@ -454,34 +447,13 @@ export const stacksRouter = createTRPCRouter({
                 }
               });
 
-              // Create configuration if provided
-              if (service.configuration) {
-                await tx.stack_service_configurations.create({
-                  data: {
-                    id: crypto.randomUUID(),
-                    stackServiceId: stackService.id,
-                    environmentVariables: JSON.stringify(service.configuration.environmentVariables || {}),
-                    portMappings: JSON.stringify(service.configuration.portMappings || {}),
-                    volumeMounts: JSON.stringify(service.configuration.volumeMounts || {}),
-                    dependsOn: JSON.stringify(service.configuration.dependsOn || []),
-                    networkMode: service.configuration.networkMode ?? null,
-                    updatedAt: new Date()
-                  }
-                });
-              } else {
-                // Create default empty configuration
-                await tx.stack_service_configurations.create({
-                  data: {
-                    id: crypto.randomUUID(),
-                    stackServiceId: stackService.id,
-                    environmentVariables: JSON.stringify({}),
-                    portMappings: JSON.stringify({}),
-                    volumeMounts: JSON.stringify({}),
-                    dependsOn: JSON.stringify([]),
-                    updatedAt: new Date()
-                  }
-                });
-              }
+              await tx.stack_service_configurations.create({
+                data: {
+                  id: crypto.randomUUID(),
+                  stackServiceId: stackService.id,
+                  ...configurationRow(service.configuration)
+                }
+              });
             }
           }
 
@@ -530,6 +502,7 @@ export const stacksRouter = createTRPCRouter({
         const { id, name, description, services, isPublic, status } = input;
 
         const stack = await requireStackOwnerStrict(id, userId, ctx.prisma);
+        assertConfigurations((services ?? []).map((service) => service.configuration));
         const contentChanged =
           services !== undefined ||
           (name !== undefined && name !== stack.name) ||
@@ -590,17 +563,11 @@ export const stacksRouter = createTRPCRouter({
               });
 
               // Create configuration
-              const config = service.configuration || {};
               await tx.stack_service_configurations.create({
                 data: {
                   id: crypto.randomUUID(),
                   stackServiceId: stackService.id,
-                  environmentVariables: JSON.stringify(config.environmentVariables || {}),
-                  portMappings: JSON.stringify(config.portMappings || {}),
-                  volumeMounts: JSON.stringify(config.volumeMounts || {}),
-                  dependsOn: JSON.stringify(config.dependsOn || []),
-                  networkMode: (config as { networkMode?: string }).networkMode ?? null,
-                  updatedAt: new Date()
+                  ...configurationRow(service.configuration)
                 }
               });
             }
@@ -681,6 +648,7 @@ export const stacksRouter = createTRPCRouter({
         const { stackId, serviceId, configuration, order } = input;
 
         await requireStackOwnerStrict(stackId, userId, ctx.prisma);
+        assertConfigurations([configuration]);
 
         // Verify service exists
         const serviceExists = await ctx.prisma.services.findUnique({
@@ -739,12 +707,7 @@ export const stacksRouter = createTRPCRouter({
             data: {
               id: crypto.randomUUID(),
               stackServiceId: stackService.id,
-              environmentVariables: JSON.stringify(configuration?.environmentVariables || {}),
-              portMappings: JSON.stringify(configuration?.portMappings || {}),
-              volumeMounts: JSON.stringify(configuration?.volumeMounts || {}),
-              dependsOn: JSON.stringify(configuration?.dependsOn || []),
-              networkMode: configuration?.networkMode ?? null,
-              updatedAt: new Date()
+              ...configurationRow(configuration)
             }
           });
 
@@ -858,26 +821,8 @@ export const stacksRouter = createTRPCRouter({
           });
         }
 
-        // Validate configuration
-        const validation = StackServiceConfigValidator.validateServiceConfiguration(
-          configuration
-        );
-        
-        if (validation.errors.length > 0) {
-          throw new TRPCError({
-            code: 'BAD_REQUEST',
-            message: `Validation error: ${validation.errors[0].message}`
-          });
-        }
-
-        // Update or create configuration
-        const configData = {
-          environmentVariables: JSON.stringify(configuration.environmentVariables || {}),
-          portMappings: JSON.stringify(configuration.portMappings || {}),
-          volumeMounts: JSON.stringify(configuration.volumeMounts || {}),
-          dependsOn: JSON.stringify(configuration.dependsOn || []),
-          networkMode: (configuration as { networkMode?: string }).networkMode ?? null
-        };
+        assertConfigurations([configuration]);
+        const configData = configurationRow(configuration);
 
         await backToReview(ctx.prisma, stackId);
         let updatedConfig;
@@ -885,7 +830,7 @@ export const stacksRouter = createTRPCRouter({
           // Update existing configuration
           updatedConfig = await ctx.prisma.stack_service_configurations.update({
             where: { id: stackService.stack_service_configurations.id },
-            data: { ...configData, updatedAt: new Date() }
+            data: configData
           });
         } else {
           // Create new configuration
@@ -893,8 +838,7 @@ export const stacksRouter = createTRPCRouter({
             data: {
               id: crypto.randomUUID(),
               stackServiceId: stackService.id,
-              ...configData,
-              updatedAt: new Date()
+              ...configData
             }
           });
         }
@@ -1155,17 +1099,29 @@ export const stacksRouter = createTRPCRouter({
         // path: stack-persistence pulls in client-flavoured code we don't want in
         // every request bundle.
         let dockerCompose: string | undefined;
+        // How each service is wired, so that importing it does not start over: a
+        // download client would lose its VPN. What the owner typed stays out.
+        const wiring: Array<Record<string, unknown> | undefined> = [];
         try {
           if (stack.stack_services.length > 0) {
-            const { generateComposeWithSecrets } = await import('@/lib/stack-persistence');
+            const { generateComposeWithSecrets, neutralFolders } = await import('@/lib/stack-persistence');
             const { dbStackServicesToPersisted } = await import('@/lib/deploy/persisted-stack');
+            const services = dbStackServicesToPersisted(stack.stack_services);
+            const neutral = neutralFolders();
+            for (const { service, configuration } of services) {
+              const { portMappings, dependsOn, networkMode, imageTag } = configuration;
+              const volumeMounts = configuration.volumeMounts.map((mount) => ({
+                ...mount, hostPath: neutral(mount.hostPath, service.slug, mount.containerPath)
+              }));
+              wiring.push({ portMappings, dependsOn, networkMode, imageTag, volumeMounts });
+            }
             const { yaml } = generateComposeWithSecrets(
               {
                 id: stack.id,
                 name: stack.name,
                 description: stack.description ?? '',
                 isPublic: stack.isPublic,
-                services: dbStackServicesToPersisted(stack.stack_services),
+                services,
               },
               { maskSecrets: true },
             );
@@ -1186,10 +1142,11 @@ export const stacksRouter = createTRPCRouter({
           // Shape services for the public viewer: on the raw row `ports` is a JSON
           // string (the viewer does `ports.join(...)` → 500'd), and the viewer reads
           // a `category` string, not the `categories` relation.
-          services: serviceList.map((svc) => ({
+          services: serviceList.map((svc, index) => ({
             ...svc,
             ports: asArray(svc.ports),
             category: svc.categories?.name ?? undefined,
+            configuration: wiring[index],
           })),
           author: authorInfo,
           category: primaryCategory,
@@ -1256,7 +1213,7 @@ export const stacksRouter = createTRPCRouter({
           }
         });
 
-        if (!currentStack) {
+        if (!currentStack || !(currentStack.isPublic || (ctx.userId && currentStack.userId === ctx.userId))) {
           return [];
         }
 

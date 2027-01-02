@@ -9,6 +9,7 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { trpc } from '@/trpc/react-client'
 import { useT } from '@/lib/i18n/client'
+import { serviceBrowserQueryClient } from '@/lib/query/query-client'
 import { AuthAlert, AuthCard, AuthLink } from '../auth-card'
 
 /** Landing page of both mailed links: finish sign-up, or reset a password. */
@@ -32,6 +33,7 @@ function SetPasswordForm() {
       {
         onSuccess: async ({ email }) => {
           const res = await signIn('credentials', { email, password, redirect: false })
+          serviceBrowserQueryClient.clear() // answers of whoever was signed in before
           router.push((res?.error ? '/auth/signin?password=set' : '/dashboard') as never)
           router.refresh()
         },

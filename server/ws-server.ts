@@ -137,6 +137,29 @@ const server = createServer((req, res) => {
   res.end('WebSocket upgrade required');
 });
 
+const hostnameOf = (url: string): string | undefined => {
+  try {
+    return new URL(url).hostname;
+  } catch {
+    return undefined;
+  }
+};
+
+/**
+ * Browsers send the session cookie from every page of the same site, also from
+ * another host of it. Only the app itself may connect: the host it is reached at
+ * (any port), the one in NEXTAUTH_URL for proxies that do not pass the name on, or
+ * an origin in ALLOWED_ORIGINS. Clients that are no browser send no Origin.
+ */
+function fromOurPages({ origin, host, 'x-forwarded-host': forwarded }: IncomingMessage['headers']): boolean {
+  if (!origin || (process.env.ALLOWED_ORIGINS ?? '').split(',').some((o) => o.trim() === origin)) return true;
+  const page = hostnameOf(origin);
+  return page !== undefined && [
+    hostnameOf(`http://${String(forwarded ?? host).split(',')[0]}`),
+    hostnameOf(process.env.NEXTAUTH_URL ?? ''),
+  ].includes(page);
+}
+
 // Create WebSocket server
 const wss = createWSServer();
 
@@ -154,9 +177,16 @@ server.on('upgrade', (request, socket, head) => {
       return;
     }
 
-    // Real executors (docker/ssh) require a valid next-auth session JWT cookie;
-    // echo mode stays unauthenticated (dev/test behavior).
-    if (executorMode() !== 'echo') {
+    if (!fromOurPages(request.headers)) {
+      // JSON.stringify: the header is the sender's text, a log line stays one line
+      console.warn(`[WS] Refused a page of ${JSON.stringify(request.headers.origin)}. If it is the app, set NEXTAUTH_URL or ALLOWED_ORIGINS.`);
+      socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
+      return;
+    }
+
+    // Real executors (docker/ssh) and production require a valid next-auth session
+    // JWT cookie; echo mode stays unauthenticated in dev and test.
+    if (executorMode() !== 'echo' || process.env.NODE_ENV === 'production') {
       const userId = await authenticateUpgrade(request.headers.cookie);
       if (!userId) {
         wss.handleUpgrade(request, socket, head, (ws) => {

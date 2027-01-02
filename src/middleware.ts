@@ -151,5 +151,7 @@ export const config = {
      * - public folder
      */
     '/((?!_next/static|_next/image|favicon.ico|.*\\.(?:svg|png|jpg|jpeg|gif|webp)$).*)',
+    // API addresses can be made to end like an image, the limits still apply
+    '/api/:path*',
   ],
 }

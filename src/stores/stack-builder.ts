@@ -2,9 +2,9 @@ import { create } from 'zustand';
 import { persist, createJSONStorage } from 'zustand/middleware';
 import { immer } from 'zustand/middleware/immer';
 import { useShallow } from 'zustand/react/shallow';
-import type { Service, ServiceEnvVar } from '../types/service';
+import type { Service } from '../types/service';
 import type { StackService, StackServiceConfiguration } from '../types/stack';
-import { completeSecrets, stackPersistence, type PersistedStack } from '../lib/stack-persistence';
+import { completeSecrets, readEnvMeta, stackPersistence, type PersistedStack } from '../lib/stack-persistence';
 import { DEFAULT_TARGET_PROFILE_ID } from '../lib/resource-profiles';
 
 export interface StackBuilderState {
@@ -86,34 +86,6 @@ const generateStackServiceId = (serviceId: number): string => {
   return `stack-service-${serviceId}-${Date.now()}`;
 };
 
-// Read env metadata off a service. The services API returns the seeded catalog
-// metadata as an ARRAY under `environmentVariables` (parsed from a JSON string);
-// tolerate a raw JSON string and the legacy `Record<string,string>` shape too.
-const readServiceEnvMeta = (service: Service): ServiceEnvVar[] => {
-  let raw: unknown = service.env ?? service.environmentVariables;
-  if (typeof raw === 'string') {
-    try {
-      raw = JSON.parse(raw);
-    } catch {
-      raw = [];
-    }
-  }
-  if (Array.isArray(raw)) {
-    return raw.filter(
-      (e): e is ServiceEnvVar =>
-        !!e && typeof e === 'object' && typeof (e as ServiceEnvVar).name === 'string'
-    );
-  }
-  // Legacy object form: { NAME: 'default', ... }
-  if (raw && typeof raw === 'object') {
-    return Object.entries(raw as Record<string, unknown>).map(([name, value]) => ({
-      name,
-      default: typeof value === 'string' ? value : undefined,
-    }));
-  }
-  return [];
-};
-
 // Exported: the configuration panel's Reset restores exactly these defaults.
 export const createDefaultConfiguration = (service: Service): StackServiceConfiguration => {
   // Services from the API may have ports as numbers or objects ({ containerPort, protocol, ... })
@@ -125,7 +97,7 @@ export const createDefaultConfiguration = (service: Service): StackServiceConfig
   // Seed env config from catalog metadata: non-secret vars get their default,
   // secret vars are left empty so the compose generator auto-fills them.
   const environmentVariables: Record<string, string> = {};
-  for (const envVar of readServiceEnvMeta(service)) {
+  for (const envVar of readEnvMeta(service)) {
     environmentVariables[envVar.name] = envVar.secret ? '' : envVar.default ?? '';
   }
 
@@ -383,15 +355,15 @@ export const useStackBuilderStore = create<StackBuilderState>()(
                 const raw = entry.service ?? entry;
                 // API rows carry the relation as `categories`; the builder's
                 // Service shape expects `category`.
-                const service: Service = raw.category || !raw.categories
-                  ? raw
-                  : { ...raw, category: { id: raw.categories.id ?? 0, ...raw.categories } };
+                const service: Service = raw.categories
+                  ? { ...raw, category: { id: raw.categories.id ?? 0, ...raw.categories } }
+                  : raw;
                 return {
                   id: entry.service ? entry.id ?? generateStackServiceId(service.id) : generateStackServiceId(service.id),
                   serviceId: service.id,
                   order: idx,
                   service,
-                  configuration: entry.configuration ?? createDefaultConfiguration(service),
+                  configuration: { ...createDefaultConfiguration(service), ...entry.configuration },
                 };
               });
             state.secrets = {};
@@ -486,11 +458,11 @@ export const useStackBuilderStore = create<StackBuilderState>()(
         isDirty: state.isDirty,
         targetProfileId: state.targetProfileId,
       }),
-      // 1: drafts keep their made-up passwords
-      version: 1,
+      // 1: drafts keep their made-up passwords, 2: imported ones get some
+      version: 2,
       migrate: (draft) => {
         const old = draft as StackBuilderState;
-        return { ...old, secrets: completeSecrets(old.services ?? []) };
+        return { ...old, secrets: completeSecrets(old.services ?? [], old.secrets) };
       },
       onRehydrateStorage: () => (state) => {
         // A corrupt / thin persisted stack (e.g. a service with no `service`

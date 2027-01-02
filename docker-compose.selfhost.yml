@@ -109,6 +109,9 @@ services:
       TERMINAL_EXECUTOR: ${TERMINAL_EXECUTOR:-docker}
       TERMINAL_CONTAINER_PREFIX: bms-
       NEXTAUTH_SECRET: ${NEXTAUTH_SECRET}
+      # Pages that may connect besides those on the same host
+      NEXTAUTH_URL: ${NEXTAUTH_URL:-http://localhost:3000}
+      ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-}
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
       - deploy-keys:/deploy-keys

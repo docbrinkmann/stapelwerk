@@ -95,6 +95,16 @@ describe('verifiedDeploy router — hosted (billing on)', () => {
     delete process.env.VERIFIED_DEPLOY_SIGNING_KEY
   })
 
+  it('one credit pays for one report, also for requests at the same moment', async () => {
+    const caller = await createCaller('vd-hosted-2')
+    const stacks = [await seedStack(caller), await seedStack(caller)] // the free plan saves two
+    await prisma.verified_deploy_reports.create({
+      data: { id: crypto.randomUUID(), userId: 'vd-hosted-2', status: 'paid', stackId: null, createdAt: new Date(), updatedAt: new Date() },
+    })
+    const results = await Promise.allSettled(stacks.map((s) => caller.verifiedDeploy.generate({ stackId: s.id })))
+    expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(1)
+  })
+
   it('blocks generate without a paid credit and points to purchase', async () => {
     const caller = await createCaller('vd-hosted-1')
     const stack = await seedStack(caller)

@@ -35,10 +35,16 @@ export class StackServiceConfigValidator {
     portMappings?: StackPortMapping
     volumeMounts?: StackVolumeMount
     dependsOn?: StackDependencies
+    imageTag?: string
   }): StackConfigValidationResult {
     const errors: ValidationError[] = []
     const warnings: ValidationError[] = []
     const suggestions: ValidationError[] = []
+
+    // A docker tag, with a digest behind it if somebody pins one
+    if (config.imageTag && !/^\w[\w.-]{0,127}(@sha256:[a-f0-9]{64})?$/.test(config.imageTag)) {
+      errors.push({ field: 'imageTag', message: `Not a valid image version: ${config.imageTag}`, severity: 'error' })
+    }
 
     // Validate environment variables
     if (config.environmentVariables) {
@@ -173,15 +179,16 @@ export class StackServiceConfigValidator {
         })
       }
 
-      // Check for host port conflicts
-      if (usedHostPorts.has(hostPort)) {
+      // Check for host port conflicts: 53/tcp and 53/udp are two ports
+      const published = `${hostPort}/${containerPort.split('/')[1] ?? 'tcp'}`
+      if (usedHostPorts.has(published)) {
         errors.push({
           field: `portMappings.${containerPort}`,
           message: `Host port ${hostPort} is already in use by another service`,
           severity: 'error'
         })
       }
-      usedHostPorts.add(hostPort)
+      usedHostPorts.add(published)
 
       // Warn about well-known ports
       if (hostPortNum < 1024 && hostPortNum !== 80 && hostPortNum !== 443) {
@@ -230,7 +237,8 @@ export class StackServiceConfigValidator {
     const errors: ValidationError[] = []
     const usedHostPaths = new Set<string>()
 
-    Object.entries(volumeMounts).forEach(([containerPath, hostPath]) => {
+    Object.entries(volumeMounts).forEach(([containerPath, mount]) => {
+      const hostPath = mount.replace(/:ro$/, '') // read-only, see stackConfigToApiShape
       // Validate container path format
       if (!containerPath.startsWith('/')) {
         errors.push({

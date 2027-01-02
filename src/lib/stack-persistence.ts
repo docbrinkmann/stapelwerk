@@ -92,14 +92,32 @@ function generateSecret(bytes = 24): string {
   return base64.replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 }
 
-/** Read env metadata from a service (supports the API shape too). */
-function readEnvMeta(service: Service): ServiceEnvVar[] {
-  const raw: unknown = service.env ?? service.environmentVariables;
+/**
+ * Read env metadata off a service. The services API returns the seeded catalog
+ * metadata as an ARRAY under `environmentVariables`, a shared stack the raw JSON
+ * string; the legacy `Record<string,string>` shape is tolerated too.
+ */
+export function readEnvMeta(service: Service): ServiceEnvVar[] {
+  let raw: unknown = service.env ?? service.environmentVariables;
+  if (typeof raw === 'string') {
+    try {
+      raw = JSON.parse(raw);
+    } catch {
+      raw = [];
+    }
+  }
   if (Array.isArray(raw)) {
     return raw.filter(
       (e): e is ServiceEnvVar =>
         !!e && typeof e === 'object' && typeof (e as ServiceEnvVar).name === 'string'
     );
+  }
+  // Legacy object form: { NAME: 'default', ... }
+  if (raw && typeof raw === 'object') {
+    return Object.entries(raw as Record<string, unknown>).map(([name, value]) => ({
+      name,
+      default: typeof value === 'string' ? value : undefined,
+    }));
   }
   return [];
 }
@@ -161,6 +179,20 @@ function volumeName(slug: string, containerPath: string, used: Set<string>): str
   while (used.has(name)) name = `${base}_${i++}`;
   used.add(name);
   return name;
+}
+
+/**
+ * Folder names tell about their owner: whoever opens a shared stack sees others. One
+ * function per stack, because what its services share has to stay shared. Absolute, or
+ * an imported stack could not be saved.
+ */
+export function neutralFolders(): (hostPath: string, slug: string, containerPath: string) => string {
+  const names = new Map<string, string>();
+  const used = new Set<string>();
+  return (hostPath, slug, containerPath) => {
+    if (!names.has(hostPath)) names.set(hostPath, `/srv/${volumeName(slug, containerPath, used)}`);
+    return names.get(hostPath)!;
+  };
 }
 
 const PG_ROOT = '/var/lib/postgresql';
@@ -250,6 +282,7 @@ export function generateComposeWithSecrets(
   const topLevelVolumes: Record<string, unknown> = {};
   const secrets: Record<string, string> = {};
   const usedVolumeNames = new Set<string>();
+  const neutral = neutralFolders();
 
   // Map serviceId → slug so depends_on can reference container names.
   const idToSlug = new Map<number, string>();
@@ -286,7 +319,7 @@ export function generateComposeWithSecrets(
 
     // Per-stack image tag override (from the builder's Image section) wins over
     // the catalog default — so an applied "update available" reaches the export.
-    const overrideTag = (config as { imageTag?: string }).imageTag;
+    const overrideTag = config.imageTag;
     // dockerImage may already include a tag (e.g. "postgres:18-alpine").
     const imageHasTag = service.dockerImage?.split('/').pop()?.includes(':');
     const image = overrideTag
@@ -368,10 +401,7 @@ export function generateComposeWithSecrets(
     }
     if (config.volumeMounts?.length) {
       for (const mount of config.volumeMounts) {
-        // Folder names tell about their owner: the public view gets a neutral one.
-        const hostPath = opts.maskSecrets
-          ? `./${volumeName(slug, mount.containerPath, usedVolumeNames)}`
-          : mount.hostPath;
+        const hostPath = opts.maskSecrets ? neutral(mount.hostPath, slug, mount.containerPath) : mount.hostPath;
         volumeEntries.push(`${hostPath}:${mountPath(mount.containerPath)}${mount.readOnly ? ':ro' : ''}`);
       }
     }
@@ -485,6 +515,8 @@ export interface ApiConfigShape {
   dependsOn: string[];
   /** Routes the service through another one, e.g. a VPN. Losing it opens its ports. */
   networkMode?: string;
+  /** Version other than the catalog's. */
+  imageTag?: string;
 }
 
 /**
@@ -502,7 +534,7 @@ export function stackConfigToApiShape(
   if (Array.isArray(cfg.portMappings)) {
     for (const pm of cfg.portMappings) {
       if (pm && typeof pm.containerPort === 'number' && typeof pm.hostPort === 'number') {
-        portMappings[String(pm.containerPort)] = String(pm.hostPort);
+        portMappings[pm.protocol === 'udp' ? `${pm.containerPort}/udp` : String(pm.containerPort)] = String(pm.hostPort);
       }
     }
   } else if (cfg.portMappings && typeof cfg.portMappings === 'object') {
@@ -513,7 +545,7 @@ export function stackConfigToApiShape(
   if (Array.isArray(cfg.volumeMounts)) {
     for (const vm of cfg.volumeMounts) {
       if (vm && vm.containerPath && vm.hostPath) {
-        volumeMounts[String(vm.containerPath)] = String(vm.hostPath);
+        volumeMounts[String(vm.containerPath)] = `${vm.hostPath}${vm.readOnly ? ':ro' : ''}`;
       }
     }
   } else if (cfg.volumeMounts && typeof cfg.volumeMounts === 'object') {
@@ -532,6 +564,7 @@ export function stackConfigToApiShape(
     volumeMounts,
     dependsOn,
     ...(cfg.networkMode ? { networkMode: cfg.networkMode } : {}),
+    ...(cfg.imageTag ? { imageTag: cfg.imageTag } : {}),
   };
 }
 
@@ -614,11 +647,9 @@ export class StackPersistenceService {
       if (!Array.isArray(stacks)) return [];
 
       // Drafts from before passwords were kept with them: make them up once
-      const old = stacks.filter((stack) => stack && !stack.secrets);
-      if (old.length > 0) {
-        for (const stack of old) stack.secrets = completeSecrets(stack.services ?? []);
-        localStorage.setItem(this.config.localStorageKey, JSON.stringify(stacks));
-      }
+      for (const stack of stacks) if (stack) stack.secrets = completeSecrets(stack.services ?? [], stack.secrets);
+      const complete = JSON.stringify(stacks);
+      if (complete !== stored) localStorage.setItem(this.config.localStorageKey, complete);
       return stacks;
     } catch (error) {
       console.error('Failed to load local stacks:', error);

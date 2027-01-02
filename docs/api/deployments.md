@@ -90,10 +90,15 @@ Endpoints
   - Output: { yaml: string, useAgent: boolean, kubeContext?: string }
   - Notes: Generates CI YAML snippet for apply. If target config.apply.method == 'gitlab-agent' and config.apply.kubeContext present, uses agent context.
 
-- serverApply (mutation)
-  - Input: { id: UUID, kubeconfigB64: base64 string, manifest: string, dryRun?: boolean }
+- deployStack (mutation)
+  - Input: { stackId: UUID, targetId?: UUID, restart?: boolean }
   - Output: DeploymentJob
-  - Notes: Performs server-side apply using an ephemeral kubeconfig. Defaults to dry-run; never persists kubeconfig.
+  - Notes: Admins only. Runs `docker compose up` on this server, or on the target. With restart it stops the stack first, after all checks. Poll the job for status and output.
+
+- stopStack (mutation)
+  - Input: { stackId: UUID, targetId?: UUID }
+  - Output: DeploymentJob
+  - Notes: Runs `docker compose down`, volumes stay.
 
 Client examples (tRPC client)
 

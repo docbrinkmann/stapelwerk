@@ -26,18 +26,22 @@ export interface EffectivePlan {
 // Structural minimum we need — matches the real PrismaClient and the in-memory
 // test harness without dragging the full generated type in.
 interface UserPlanReader {
-  users: { findUnique: (args: { where: { id: string }; select?: Record<string, boolean> }) => Promise<{ plan?: string | null; planValidUntil?: Date | null } | null> }
+  users: { findUnique: (args: { where: { id: string }; select?: Record<string, boolean> }) => Promise<{ plan?: string | null; planValidUntil?: Date | null; role?: string | null } | null> }
 }
 
-/** Effective plan+limits for a user. Billing off ⇒ unlimited, no plan read. */
+/**
+ * Effective plan+limits for a user. Billing off ⇒ unlimited, no plan read.
+ * Admins run the instance: no limits, or nobody could deploy on the hosted one,
+ * where that takes an admin anyway.
+ */
 export async function effectivePlan(prisma: UserPlanReader, userId: string): Promise<EffectivePlan> {
   if (!isBillingEnabled()) return { plan: null, limits: SELF_HOST_LIMITS }
   const user = await prisma.users.findUnique({
     where: { id: userId },
-    select: { plan: true, planValidUntil: true },
+    select: { plan: true, planValidUntil: true, role: true },
   })
   const plan = resolvePlan(user)
-  return { plan, limits: PLAN_LIMITS[plan] }
+  return { plan, limits: user?.role === 'admin' ? SELF_HOST_LIMITS : PLAN_LIMITS[plan] }
 }
 
 /** A machine-readable PLAN_LIMIT error the client maps to the upgrade dialog. */

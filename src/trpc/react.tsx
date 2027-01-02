@@ -23,6 +23,7 @@ export function TRPCProvider({ children }: { children: ReactNode }) {
       links: [
         httpBatchLink({
           url: `${getBaseUrl()}/api/trpc`,
+          maxItems: 30, // the server refuses more
         }),
       ],
     })

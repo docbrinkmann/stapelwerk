@@ -1210,20 +1210,6 @@ async function main() {
     }
   }
 
-  // Sample deployment logs so the stack detail Logs tab has real data
-  const existingLogs = await prisma.deployment_logs.count({ where: { stackId: stack.id } })
-  if (existingLogs === 0) {
-    await prisma.deployment_logs.createMany({
-      data: [
-        { stackId: stack.id, level: 'info', source: 'compose', message: 'Deployment queued for Sample Web Stack' },
-        { stackId: stack.id, level: 'debug', source: 'compose', message: 'Generated docker-compose.yaml (1 service)' },
-        { stackId: stack.id, level: 'info', source: 'nginx', message: 'Pulling image nginx:latest' },
-        { stackId: stack.id, level: 'warn', source: 'compose', message: 'No healthcheck defined for service nginx' },
-        { stackId: stack.id, level: 'info', source: 'nginx', message: 'Container started, listening on port 80' },
-      ],
-    })
-  }
-
   // Login user for local development and self-host (the initial single-user
   // admin); owns the sample stack so the dashboard and /stacks show data right
   // after signing in. Never on the hosted instance — see seed-guard.

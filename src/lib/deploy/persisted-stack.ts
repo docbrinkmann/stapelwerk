@@ -43,9 +43,11 @@ function normalizeVolumeMounts(
       }
     }
   } else if (parsed && typeof parsed === 'object') {
-    // Record shape: { "<containerPath>": "<hostPath>" }.
-    for (const [containerPath, hostPath] of Object.entries(parsed as Record<string, unknown>)) {
-      if (typeof hostPath === 'string' && hostPath) out.push({ hostPath, containerPath, readOnly: false });
+    // Record shape: { "<containerPath>": "<hostPath>" }, with ":ro" behind it if read-only.
+    for (const [containerPath, host] of Object.entries(parsed as Record<string, unknown>)) {
+      if (typeof host !== 'string' || !host) continue;
+      const hostPath = host.replace(/:ro$/, '');
+      out.push({ hostPath, containerPath, readOnly: hostPath !== host });
     }
   }
   return out;
@@ -93,6 +95,7 @@ export interface DbStackServiceRow {
     volumeMounts: string | null;
     dependsOn: string | null;
     networkMode?: string | null;
+    imageTag?: string | null;
   } | null;
 }
 
@@ -130,6 +133,7 @@ export function dbStackServicesToPersisted(
         volumeMounts: normalizeVolumeMounts(cfg?.volumeMounts),
         dependsOn: normalizeDependsOn(cfg?.dependsOn),
         networkMode: cfg?.networkMode ?? undefined,
+        imageTag: cfg?.imageTag ?? undefined,
       },
     };
     // The prisma row types are richer than the compose contract needs; the

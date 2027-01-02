@@ -139,3 +139,26 @@ describe('checkImageUpdates (batch)', () => {
     expect(results[1].updateAvailable).toBe(false);
   });
 });
+
+// The check needs no login, and every lookup goes out from this server's address
+describe('lookups at Docker Hub', () => {
+  const mockHub = async () => {
+    const { DockerHubExtractor } = await import('@/lib/services/docker-hub-extractor')
+    return vi.spyOn(DockerHubExtractor.prototype, 'getPopularTags')
+  }
+
+  it('ask once per repository and hour', async () => {
+    const ask = (await mockHub()).mockResolvedValue(['1.0', '1.1'])
+    await checkImageUpdates(['one/repo:1.0'])
+    const [second] = await checkImageUpdates(['one/repo:1.0'])
+    expect(second).toMatchObject({ updateAvailable: true, latestStable: '1.1' })
+    expect(ask).toHaveBeenCalledTimes(1)
+  })
+
+  it('ask again after a failure', async () => {
+    const ask = (await mockHub()).mockResolvedValueOnce([]).mockResolvedValue(['2.0', '2.1'])
+    expect((await checkImageUpdates(['two/repo:2.0']))[0].note).toMatch(/unknown/i)
+    expect((await checkImageUpdates(['two/repo:2.0']))[0].updateAvailable).toBe(true)
+    expect(ask).toHaveBeenCalledTimes(2)
+  })
+})

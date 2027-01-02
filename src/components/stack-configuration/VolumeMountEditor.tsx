@@ -52,13 +52,14 @@ const [newMount, setNewMount] = useState({
     }
   };
 
-  const handleRemoveMount = (id: string) => {
-    onChange(volumeMounts.filter(mount => mount.id !== id));
+  // By place: mounts of a template or an imported stack have no id
+  const handleRemoveMount = (index: number) => {
+    onChange(volumeMounts.filter((_, i) => i !== index));
   };
 
-  const handleToggleReadOnly = (id: string) => {
-    onChange(volumeMounts.map(mount => 
-      mount.id === id ? { ...mount, readOnly: !mount.readOnly } : mount
+  const handleToggleReadOnly = (index: number) => {
+    onChange(volumeMounts.map((mount, i) =>
+      i === index ? { ...mount, readOnly: !mount.readOnly } : mount
     ));
   };
 
@@ -151,7 +152,7 @@ const [newMount, setNewMount] = useState({
           <div className="flex items-center justify-between mb-2">
             <span className="font-medium text-sm">{t('builder.edCustomVolume')}</span>
             <button
-              onClick={() => handleRemoveMount(mount.id)}
+              onClick={() => handleRemoveMount(idx)}
               className="text-destructive hover:text-destructive/80 text-sm"
               data-testid="remove-volume-mount"
             >
@@ -170,7 +171,7 @@ const [newMount, setNewMount] = useState({
               <input
                 type="checkbox"
                 checked={mount.readOnly}
-                onChange={() => handleToggleReadOnly(mount.id)}
+                onChange={() => handleToggleReadOnly(idx)}
                 className="rounded border-border text-primary shadow-sm focus:border-ring focus:ring focus:ring-ring focus:ring-opacity-50"
               />
               <span className="ml-2 text-sm text-muted-foreground">{t('builder.edReadOnly')}</span>

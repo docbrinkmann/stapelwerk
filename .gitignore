@@ -75,6 +75,8 @@ secrets/
 
 # Test-run artifacts (winston writes here during tests)
 /logs/
+/backups/
+.last_backup
 audit-archives/
 test-results.json
 tsconfig.tsbuildinfo

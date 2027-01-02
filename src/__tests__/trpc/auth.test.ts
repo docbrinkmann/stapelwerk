@@ -6,10 +6,12 @@ import { hashPassword, verifyPassword } from '@/lib/password'
 import { SEEDED_ADMIN_EMAIL } from '@/lib/auth-tokens'
 
 const sent: Array<{ to: string; subject: string; text: string }> = []
+let mailServer = async (): Promise<void> => undefined
 vi.mock('@/lib/mail', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/mail')>()),
   sendMail: async (m: { to: string; subject: string; text: string }) => {
     sent.push(m)
+    await mailServer()
   },
 }))
 
@@ -76,6 +78,7 @@ describe('auth: password reset', () => {
       data: { id: 'u2', email: 'me@example.com', passwordHash: hashPassword('old-password-1'), emailVerified: new Date(), updatedAt: new Date() },
     })
     await caller.auth.requestPasswordReset({ email: 'me@example.com' })
+    await vi.waitFor(() => expect(sent).toHaveLength(1))
     expect(sent[0].subject).toBe('Reset your Stapelwerk password')
     await caller.auth.setPassword({ token: tokenFrom(sent[0].text), password: 'brand-new-password' })
     const user = await prisma.users.findUnique({ where: { id: 'u2' } })
@@ -97,6 +100,26 @@ it('the seeded admin gets no mail', async () => {
 })
 
 describe('auth: abuse limits', () => {
+  // The mail server takes a moment, and only a known address reaches it.
+  it('answers a reset before the mail is out, so the answer reveals nothing', async () => {
+    await prisma.users.create({
+      data: { id: 'u3', email: 'slow@example.com', passwordHash: hashPassword('old-password-1'), emailVerified: new Date(), updatedAt: new Date() },
+    })
+    let deliver = (): void => undefined
+    mailServer = () => new Promise<void>((resolve) => { deliver = resolve })
+    await expect((await anon()).auth.requestPasswordReset({ email: 'slow@example.com' })).resolves.toEqual({ ok: true })
+    deliver()
+    mailServer = async () => undefined
+  })
+
+  it('sign-ups for an address do not use up its password resets', async () => {
+    await prisma.users.create({
+      data: { id: 'u4', email: 'target@example.com', passwordHash: hashPassword('old-password-1'), emailVerified: new Date(), updatedAt: new Date() },
+    })
+    for (let i = 0; i < 3; i++) await (await anon()).auth.register({ email: 'target@example.com' })
+    await expect((await anon()).auth.requestPasswordReset({ email: 'target@example.com' })).resolves.toEqual({ ok: true })
+  })
+
   it('caps mails per address (3/hour)', async () => {
     for (let i = 0; i < 3; i++) await (await anon()).auth.register({ email: 'flood@example.com' })
     await expect((await anon()).auth.register({ email: 'flood@example.com' })).rejects.toMatchObject({
@@ -111,5 +134,6 @@ describe('auth: abuse limits', () => {
     const caller = await anon()
     await expect(caller.auth.config()).resolves.toEqual({ signupEnabled: false })
     await expect(caller.auth.register({ email: 'x@example.com' })).rejects.toMatchObject({ code: 'FORBIDDEN' })
+    await expect(caller.auth.requestPasswordReset({ email: 'x@example.com' })).rejects.toMatchObject({ code: 'FORBIDDEN' })
   })
 })

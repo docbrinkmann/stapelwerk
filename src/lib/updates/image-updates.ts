@@ -261,4 +261,18 @@ export async function checkImageUpdates(
 // Shared client instance; getPopularTags already swallows errors and caps the
 // request to Docker Hub's tag page. 100 asks for the full recent-tag page.
 const sharedExtractor = new DockerHubExtractor();
-const defaultListTags: TagLister = (repoPath) => sharedExtractor.getPopularTags(repoPath, 100);
+
+// The check needs no login and asks from this server's address, which Docker Hub
+// blocks when it asks too much: once an hour per repository, for everyone. Callers
+// pass images of the catalog only, so that is also how many are remembered.
+const HOUR_MS = 60 * 60 * 1000;
+const lookups = new Map<string, { at: number; tags: Promise<string[]> }>();
+
+const defaultListTags: TagLister = async (repoPath) => {
+  const known = lookups.get(repoPath);
+  if (known && Date.now() - known.at < HOUR_MS) return known.tags;
+  const tags = sharedExtractor.getPopularTags(repoPath, 100);
+  lookups.set(repoPath, { at: Date.now(), tags });
+  if ((await tags).length === 0) lookups.delete(repoPath); // it failed, the next one tries again
+  return tags;
+};

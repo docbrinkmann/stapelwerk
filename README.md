@@ -50,6 +50,16 @@ Lost it? This sets a new one, from `SEED_DEMO_PASSWORD` or made up:
 docker compose -f docker-compose.selfhost.yml --profile setup run --rm -e SEED_RESET_ADMIN=true migrate
 ```
 
+Updating? Run the migrate step before the new version starts, it may need a new
+column. Your login stays as it is.
+
+```bash
+git pull
+docker compose -f docker-compose.selfhost.yml build
+docker compose -f docker-compose.selfhost.yml --profile setup run --rm migrate
+docker compose -f docker-compose.selfhost.yml up -d
+```
+
 Serving on a LAN name or domain? Set `NEXTAUTH_URL`, `NEXT_PUBLIC_APP_URL`,
 `NEXT_PUBLIC_WS_URL` and `ALLOWED_ORIGINS` in `.env` accordingly before
 building — the two `NEXT_PUBLIC_*` values are baked into the client bundle.
@@ -78,7 +88,7 @@ npm run dev:docker                # or the whole stack in Docker — app on http
 
 - Environment variables: [`.env.example`](.env.example), [`docs/ENVIRONMENT.md`](docs/ENVIRONMENT.md)
 - Production: the [`docker/`](docker/) compose files + [`Dockerfile`](Dockerfile), guided by [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md)
-- Deploying a composed stack: [`docs/deployment/direct-apply-ui.md`](docs/deployment/direct-apply-ui.md), [`docs/api/deployments.md`](docs/api/deployments.md)
+- Deploying a composed stack: [`docs/user-guide.md`](docs/user-guide.md), [`docs/api/deployments.md`](docs/api/deployments.md)
 
 ## Features
 

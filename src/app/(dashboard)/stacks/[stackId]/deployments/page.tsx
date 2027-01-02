@@ -431,7 +431,7 @@ export default function StackDeploymentsPage() {
           </CardHeader>
           <CardContent className="p-0">
             <div className="h-[360px]">
-              <LogViewer logs={logEntries} isStreaming={isRunning} />
+              <LogViewer key={activeJobId} logs={logEntries} isStreaming={isRunning} />
             </div>
           </CardContent>
         </Card>

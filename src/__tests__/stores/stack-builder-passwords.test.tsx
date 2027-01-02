@@ -76,6 +76,26 @@ describe('generated passwords in the builder', () => {
     expect(password(store)).toBe(first)
   })
 
+  // Imported from a shared page: the server sends the variables as text there, which
+  // nobody understood, so these drafts were stored without a password.
+  it('are made up once for an imported draft from before, and known ones stay', async () => {
+    const imported = { ...database, environmentVariables: JSON.stringify((database as any).env ?? (database as any).environmentVariables), env: undefined }
+    const services = [{ id: 's', serviceId: 1, order: 0, service: imported, configuration: { environmentVariables: { DB_PASSWORD: '' }, portMappings: [], volumeMounts: [], dependsOn: [] } }]
+    const draft = (secrets: object): object => ({ id: 17, name: 'Old', description: '', isPublic: false, services, secrets })
+    localStorage.setItem('stack-builder-state', JSON.stringify({ version: 1, state: draft({}) }))
+    localStorage.setItem('buildMyStack_localStacks', JSON.stringify([draft({}), draft({ 'db.DB_PASSWORD': 'known' })]))
+    const store = await openPage()
+    const first = password(store)
+    expect(first).toMatch(/.{20,}/)
+    expect(password(store)).toBe(first)
+    const { stackPersistence } = await import('@/lib/stack-persistence')
+    const exported = (index: number): string =>
+      parseYaml(stackPersistence.exportToDockerCompose(stackPersistence.getLocalStacks()[index])).services.db.environment.DB_PASSWORD
+    expect(exported(0)).toMatch(/.{20,}/)
+    expect(exported(0)).toBe(exported(0))
+    expect(exported(1)).toBe('known')
+  })
+
   it('belong to one stack: clearing and importing start over', async () => {
     const store = await openPage()
     store.getState().addService(database)

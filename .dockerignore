@@ -37,9 +37,14 @@ jspm_packages/
 # Yarn Integrity file
 .yarn-integrity
 
-# dotenv environment variable files (keep .env.docker)
+# Secrets and database dumps: the builder stage copies the whole folder and is
+# the image of the websocket service
 .env*
-!.env.docker
+secrets/
+backups/
+.last_backup
+*.sql.gz
+*.dump
 
 # Logs
 logs

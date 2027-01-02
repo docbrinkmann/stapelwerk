@@ -167,7 +167,7 @@ export const importsRouter = createTRPCRouter({
     }),
 
   // List imports with filtering and pagination
-  list: publicProcedure
+  list: adminProcedure
     .input(ImportListSchema)
     .output(ImportListResponseSchema)
     .query(async ({ input, ctx }) => {
@@ -274,7 +274,7 @@ export const importsRouter = createTRPCRouter({
     }),
 
   // Get single import by ID
-  get: publicProcedure
+  get: adminProcedure
     .input(ImportGetSchema)
     .output(ImportResponseSchema)
     .query(async ({ input, ctx }) => {
@@ -704,7 +704,7 @@ export const importsRouter = createTRPCRouter({
     }),
 
   // Get import statistics
-  statistics: publicProcedure
+  statistics: adminProcedure
     .output(z.object({
       totalImports: z.number(),
       pendingImports: z.number(),

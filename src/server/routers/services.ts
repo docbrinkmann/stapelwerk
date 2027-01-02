@@ -1,13 +1,13 @@
 import { z } from 'zod'
 import { TRPCError } from '@trpc/server'
-import { createTRPCRouter, publicProcedure, adminProcedure } from '../trpc'
+import { createTRPCRouter, publicProcedure, adminProcedure, isAdmin } from '../trpc'
 import {
   ServiceCreateSchema,
   ServiceUpdateSchema,
   ServiceStatus
 } from '@/lib/validation/service-catalog-schemas'
 import { cacheService } from '@/lib/cache/cache-service'
-import { checkImageUpdates } from '@/lib/updates/image-updates'
+import { checkImageUpdates, parseImageRef } from '@/lib/updates/image-updates'
 
 // Input schemas for service endpoints
 const ServiceListInputSchema = z.object({
@@ -80,11 +80,12 @@ export const servicesRouter = createTRPCRouter({
           limit,
           categoryId,
           categories,
-          status,
           search,
           featuredOnly,
           sortBy
         } = input
+        // Visitors see the approved catalog, whatever status they ask for
+        const status = isAdmin(ctx) ? input.status : undefined
 
         // Generate cache key for this specific query
         const cacheKey = cacheService.generateServiceListKey(
@@ -275,8 +276,8 @@ const total = await ctx.prisma.services.count({
         const cacheKey = cacheService.generateServiceKey(input.id)
 
         // Try to get from cache first
-        const cachedService = await cacheService.get(cacheKey)
-        if (cachedService) {
+        const cachedService = await cacheService.get<{ status: string }>(cacheKey)
+        if (cachedService && (cachedService.status === ServiceStatus.APPROVED || isAdmin(ctx))) {
           return cachedService
         }
 
@@ -285,7 +286,7 @@ const total = await ctx.prisma.services.count({
           include: { categories: true }
         })
         
-        if (!service) {
+        if (!service || (service.status !== ServiceStatus.APPROVED && !isAdmin(ctx))) {
           throw new TRPCError({
             code: 'NOT_FOUND',
             message: 'Service not found'
@@ -336,7 +337,7 @@ const total = await ctx.prisma.services.count({
           include: { categories: true }
         })
         
-        if (!service) {
+        if (!service || (service.status !== ServiceStatus.APPROVED && !isAdmin(ctx))) {
           throw new TRPCError({
             code: 'NOT_FOUND',
             message: 'Service not found'
@@ -746,7 +747,7 @@ const total = await ctx.prisma.services.count({
     }),
 
   // List services pending admin review
-  pending: publicProcedure
+  pending: adminProcedure
     .input(ServicePendingInputSchema)
     .output(ServiceListResponseSchema)
     .query(async ({ input, ctx }) => {
@@ -831,9 +832,17 @@ const total = await ctx.prisma.services.count({
   // "unknown" note per image rather than an error, so it never blocks the UI.
   checkImageUpdates: publicProcedure
     .input(ServiceImageUpdatesInputSchema)
-    .query(async ({ input }) => {
+    .query(async ({ input, ctx }) => {
       try {
-        const results = await checkImageUpdates(input.dockerImages)
+        // Anyone may ask, so only for images of the catalog, in whatever version
+        const catalog = await ctx.prisma.services.findMany({
+          where: { status: ServiceStatus.APPROVED },
+          select: { dockerImage: true }
+        })
+        const repos = new Set(catalog.map((s) => parseImageRef(s.dockerImage).displayRepo))
+        const results = await checkImageUpdates(
+          input.dockerImages.filter((image) => repos.has(parseImageRef(image).displayRepo))
+        )
         return { results }
       } catch (error) {
         // Whole-batch failure is still non-fatal: the builder treats an empty

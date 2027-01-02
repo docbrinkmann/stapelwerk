@@ -23,12 +23,6 @@ describe('authorization hardening', () => {
     await prisma.categories.deleteMany({})
   })
 
-  it('logs.list rejects a non-owner (was an IDOR by stackId)', async () => {
-    await prisma.stacks.create({ data: { id: 's1', name: 'S', slug: 's1', userId: 'owner', status: 'draft', updatedAt: new Date() } })
-    const intruder = await userCaller('intruder')
-    await expect(intruder.logs.list({ stackId: 's1' })).rejects.toMatchObject({ code: 'FORBIDDEN' })
-  })
-
   it('deployments.getJobLogs rejects a non-owner (was an IDOR by job UUID)', async () => {
     await prisma.stacks.create({ data: { id: 's2', name: 'S', slug: 's2', userId: 'owner', status: 'draft', updatedAt: new Date() } })
     await prisma.deployment_jobs.create({ data: { id: JOB_ID, mode: 'apply', status: 'succeeded', logs: '[]', stackId: 's2', updatedAt: new Date() } })

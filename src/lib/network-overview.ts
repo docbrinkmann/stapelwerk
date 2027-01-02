@@ -127,15 +127,16 @@ export function normalizePorts(raw: unknown): PublishedPort[] {
       });
     }
   } else if (val && typeof val === 'object') {
-    // Object shape: { containerPort: hostPort }
+    // Object shape: { containerPort: hostPort }, "53/udp" when it is not tcp
     for (const [container, host] of Object.entries(val as Record<string, unknown>)) {
       const hostPort = Number(host);
       if (!Number.isFinite(hostPort)) continue;
-      const containerPort = Number(container);
+      const [port, protocol = 'tcp'] = container.split('/');
+      const containerPort = Number(port);
       out.push({
         hostPort,
         containerPort: Number.isFinite(containerPort) ? containerPort : hostPort,
-        protocol: 'tcp',
+        protocol,
       });
     }
   }

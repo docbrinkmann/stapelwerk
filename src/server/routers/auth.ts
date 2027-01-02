@@ -4,6 +4,7 @@ import { TRPCError } from '@trpc/server'
 import { createTRPCRouter, publicProcedure } from '@/server/trpc'
 import { hashPassword } from '@/lib/password'
 import { checkRateLimit } from '@/lib/rate-limiter'
+import { clearLockouts } from '@/lib/auth-throttle'
 import { isSignupEnabled, sendMail } from '@/lib/mail'
 import { authMail, type MailLocale } from '@/lib/auth-mails'
 import { consumeAuthToken, issueAuthToken, SEEDED_ADMIN_EMAIL } from '@/lib/auth-tokens'
@@ -44,7 +45,7 @@ export const authRouter = createTRPCRouter({
         throw new TRPCError({ code: 'FORBIDDEN', message: 'Sign-up is not enabled on this instance.' })
       }
       await limit('signup', clientIp(ctx.req))
-      await limit('mail', input.email)
+      await limit('mail', `register:${input.email}`)
       if (input.email === SEEDED_ADMIN_EMAIL) return { ok: true }
       const lang = input.locale as MailLocale
 
@@ -79,16 +80,22 @@ export const authRouter = createTRPCRouter({
   requestPasswordReset: publicProcedure
     .input(z.object({ email, locale }))
     .mutation(async ({ ctx, input }) => {
+      if (!isSignupEnabled()) {
+        throw new TRPCError({ code: 'FORBIDDEN', message: 'This instance cannot send mail.' })
+      }
       await limit('signup', clientIp(ctx.req))
-      await limit('mail', input.email)
+      await limit('mail', `reset:${input.email}`)
       if (input.email === SEEDED_ADMIN_EMAIL) return { ok: true }
       const lang = input.locale as MailLocale
       const user = await ctx.prisma.users.findUnique({ where: { email: input.email } })
       if (user) {
-        // An unconfirmed account gets its confirmation link again instead.
-        const type = user.emailVerified ? 'reset_password' : 'verify_email'
-        const token = await issueAuthToken(ctx.prisma, user.id, type)
-        await sendMail(authMail(type === 'reset_password' ? 'reset' : 'confirm', lang, input.email, link(token)))
+        // Not awaited: the time to send, or its failure, would tell that there is an account.
+        void (async () => {
+          // An unconfirmed account gets its confirmation link again instead.
+          const type = user.emailVerified ? 'reset_password' : 'verify_email'
+          const token = await issueAuthToken(ctx.prisma, user.id, type)
+          await sendMail(authMail(type === 'reset_password' ? 'reset' : 'confirm', lang, input.email, link(token)))
+        })().catch((error) => console.error('Password reset mail failed:', error))
       }
       return { ok: true }
     }),
@@ -109,6 +116,7 @@ export const authRouter = createTRPCRouter({
         where: { id: user.id },
         data: { passwordHash: hashPassword(input.password), emailVerified: user.emailVerified ?? now, updatedAt: now },
       })
+      clearLockouts(user.email)
       // The address may now sign in; any other outstanding link is void.
       await ctx.prisma.auth_tokens.deleteMany({ where: { userId: user.id, usedAt: null } })
       return { ok: true, email: user.email }

@@ -39,3 +39,13 @@ describe('getClientIdentifier', () => {
     expect(getClientIdentifier({ headers: {}, socket: { remoteAddress: '9.9.9.9' } })).toBe('9.9.9.9')
   })
 })
+
+describe('rate limiter memory', () => {
+  it('stays bounded, and busy, when every request names another sender', async () => {
+    const { checkRateLimit, _trackedSenders } = await import('../rate-limiter')
+    const started = performance.now()
+    for (let i = 0; i < 60_000; i++) await checkRateLimit('public', `${i}-${'x'.repeat(1000)}`)
+    expect(_trackedSenders()).toBeLessThanOrEqual(50_000)
+    expect(performance.now() - started).toBeLessThan(3000)
+  })
+})

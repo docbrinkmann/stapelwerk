@@ -296,12 +296,11 @@ Your central hub for managing all technology stacks:
 - **Dependency Lists**: Package.json, requirements.txt, etc.
 - **Setup Scripts**: Automated installation scripts
 
-##### Deployment (Direct Apply)
-- Use the Deploy button in Stack Builder to open the Direct Apply modal.
-- Pick a Deployment Target (create one inline if needed) and optionally a saved Stack.
-- Click Create & Start Apply to run an apply job and watch live status/logs.
+##### Deployment
+- Save the stack, then use the Deploy button in Stack Builder (admins only).
+- Pick the saved stack. Without a target it runs on this server, a target sends it to another one.
+- Click Deploy and watch status and output.
 - Prefer CI? Generate a CI YAML snippet instead of running server-side apply.
-- See the full guide: docs/deployment/direct-apply-ui.md
 
 Example CI snippet (rendered for your Target):
 

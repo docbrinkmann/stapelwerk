@@ -199,7 +199,7 @@ describe('generateComposeWithSecrets — maskSecrets (public shared view)', () =
     ]
     const { yaml } = generateComposeWithSecrets(stack, { maskSecrets: true })
     expect(yaml).not.toContain('anna')
-    expect(yamlParse(yaml).services.nginx.volumes).toContain('./nginx_nginx_html:/usr/share/nginx/html:ro')
+    expect(yamlParse(yaml).services.nginx.volumes).toContain('/srv/nginx_nginx_html:/usr/share/nginx/html:ro')
   })
 
   it('keeps a catalog default the builder filled in', () => {

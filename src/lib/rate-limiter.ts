@@ -29,6 +29,13 @@ const WINDOWS: Record<'api' | 'public' | 'strict' | 'auth' | 'signup' | 'mail', 
 
 // key -> sorted request timestamps within the current window
 const hits = new Map<string, number[]>();
+const LONGEST_WINDOW_MS = Math.max(...Object.values(WINDOWS).map((w) => w.windowMs));
+/** Without a proxy in front the sender names itself: made-up ones must not fill the memory. */
+const MAX_KEYS = 50_000;
+let lastCleanup = 0;
+
+/** Test helper: how many senders are remembered. */
+export const _trackedSenders = (): number => hits.size;
 
 export async function checkRateLimit(
   limiterType: keyof typeof WINDOWS,
@@ -40,7 +47,7 @@ export async function checkRateLimit(
   resetTime: Date;
 }> {
   const { limit, windowMs } = WINDOWS[limiterType];
-  const key = `${limiterType}:${identifier}`;
+  const key = `${limiterType}:${identifier.slice(0, 300)}`; // an address is at most 254 long
   const now = Date.now();
   const cutoff = now - windowMs;
 
@@ -49,10 +56,18 @@ export async function checkRateLimit(
   if (allowed) stamps.push(now);
   hits.set(key, stamps);
 
-  // Opportunistic cleanup so the map doesn't grow unbounded
-  if (hits.size > 10_000) {
+  // Cleanup so the map doesn't grow unbounded: expired senders once a minute, and
+  // the one seen first for every one too many
+  if (hits.size > 10_000 && now - lastCleanup > 60_000) {
+    lastCleanup = now;
     for (const [k, v] of hits) {
-      if (v.length === 0 || v[v.length - 1] <= cutoff) hits.delete(k);
+      if (v.length === 0 || v[v.length - 1] <= now - LONGEST_WINDOW_MS) hits.delete(k);
+    }
+  }
+  if (hits.size > MAX_KEYS) {
+    for (const first of hits.keys()) {
+      hits.delete(first);
+      break;
     }
   }
 

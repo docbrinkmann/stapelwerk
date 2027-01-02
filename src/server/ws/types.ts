@@ -26,7 +26,6 @@ export type SubscriptionChannel = 'logs' | 'terminal' | 'status';
 export interface SubscribePayload {
   channel: SubscriptionChannel;
   stackId?: string;
-  deploymentId?: string;
   sessionId?: string;
 }
 
@@ -38,23 +37,23 @@ export interface UnsubscribePayload {
 
 // Log types
 export type LogLevel = 'debug' | 'info' | 'warn' | 'error';
-export type LogSource = 'stdout' | 'stderr' | 'system' | 'deployment';
 
 export interface LogEntry {
   id: string;
   stackId: string;
-  deploymentId?: string;
   level: LogLevel;
-  source: LogSource;
+  /** Name of the service in the stack. */
+  source: string;
   message: string;
-  metadata?: Record<string, unknown>;
-  timestamp: Date;
+  /** ISO 8601 as Docker writes it, with nanoseconds. */
+  timestamp: string;
 }
 
 export interface LogsPayload {
   entries: LogEntry[];
   stackId: string;
-  deploymentId?: string;
+  /** Containers of the stack on this server. 0 = not deployed here. */
+  containers: number;
 }
 
 // Terminal types

@@ -11,7 +11,7 @@ import { SELF_HOST_LIMITS, PLAN_LIMITS } from '@/lib/plans'
 
 const FUTURE = new Date(Date.now() + 30 * 24 * 3600 * 1000)
 
-function fakePrisma(user: { plan?: string; planValidUntil?: Date } | null) {
+function fakePrisma(user: { plan?: string; planValidUntil?: Date | null; role?: string } | null) {
   return { users: { findUnique: vi.fn(async () => user) } }
 }
 
@@ -23,6 +23,14 @@ afterEach(() => {
 })
 
 describe('effectivePlan', () => {
+  // Deploying, logs and terminal are for admins on the hosted instance. Asking them
+  // for a paid plan on top locked out everybody, the operator included.
+  it('billing enabled: an admin has no limits, whatever the plan', async () => {
+    process.env.BILLING_ENABLED = 'true'
+    const ep = await effectivePlan(fakePrisma({ plan: 'free', planValidUntil: null, role: 'admin' }), 'u1')
+    expect(ep).toEqual({ plan: 'free', limits: SELF_HOST_LIMITS })
+  })
+
   it('returns unlimited self-host limits and never reads the DB when billing is disabled', async () => {
     delete process.env.BILLING_ENABLED
     const prisma = fakePrisma({ plan: 'free' })

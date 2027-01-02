@@ -43,7 +43,7 @@ export type StackEnvVar = z.infer<typeof StackEnvVarSchema>
  * Port Mappings Schema for Stack Service Configuration
  */
 export const StackPortMappingSchema = z.record(
-  z.string().max(10).regex(/^\d+$/, 'Container port must be numeric'),
+  z.string().max(10).regex(/^\d+(\/(tcp|udp))?$/, 'Container port must be numeric, with /udp behind it if it is not tcp'),
   z.string().max(10).regex(/^\d+$/, 'Host port must be numeric')
 ).refine(atMost(MAX_ENTRIES), { message: ErrorMessages.TOO_MANY('ports', MAX_ENTRIES) }).refine(
   (data) => {
@@ -80,6 +80,20 @@ export const StackDependenciesSchema = z.array(
 ).max(100, ErrorMessages.TOO_MANY('dependencies', 100))
 
 export type StackDependencies = z.infer<typeof StackDependenciesSchema>
+
+/** What can be set for one service of a stack, the same on every way to save it. */
+export const StackConfigurationSchema = z.object({
+  environmentVariables: StackEnvVarSchema.optional(),
+  portMappings: StackPortMappingSchema.optional(),
+  volumeMounts: StackVolumeMountSchema.optional(),
+  dependsOn: StackDependenciesSchema.optional(),
+  // docker network_mode, e.g. "service:gluetun" (VPN kill-switch)
+  networkMode: z.string().max(128).optional(),
+  // image version when it is not the catalog's
+  imageTag: z.string().max(200).optional()
+})
+
+export type StackConfiguration = z.infer<typeof StackConfigurationSchema>
 
 /**
  * Stack Status Enum
@@ -133,13 +147,7 @@ export const StackCreateSchema = z.object({
       .positive('Order must be positive')
       .optional(),
     
-    configuration: z.object({
-      environmentVariables: StackEnvVarSchema.optional(),
-      portMappings: StackPortMappingSchema.optional(),
-      volumeMounts: StackVolumeMountSchema.optional(),
-      dependsOn: StackDependenciesSchema.optional(),
-      networkMode: z.string().max(128).optional()
-    }).optional()
+    configuration: StackConfigurationSchema.optional()
   })).max(MAX_ENTRIES, ErrorMessages.TOO_MANY('services', MAX_ENTRIES)).optional()
 })
 
@@ -173,13 +181,7 @@ export const StackUpdateSchema = z.object({
       .positive('Order must be positive')
       .optional(),
     
-    configuration: z.object({
-      environmentVariables: StackEnvVarSchema.optional(),
-      portMappings: StackPortMappingSchema.optional(),
-      volumeMounts: StackVolumeMountSchema.optional(),
-      dependsOn: StackDependenciesSchema.optional(),
-      networkMode: z.string().max(128).optional()
-    }).optional()
+    configuration: StackConfigurationSchema.optional()
   })).max(MAX_ENTRIES, ErrorMessages.TOO_MANY('services', MAX_ENTRIES)).optional()
 })
 

@@ -4,6 +4,7 @@
  */
 
 import type { WebSocket } from 'ws';
+import { randomUUID } from 'crypto';
 import { EventEmitter } from 'events';
 import type {
   TerminalPayload,
@@ -67,13 +68,6 @@ export function stopSessionCleanup(): void {
 }
 
 /**
- * Generate unique session ID
- */
-function generateSessionId(): string {
-  return `term-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`;
-}
-
-/**
  * Create a new terminal session
  */
 export async function createSession(
@@ -81,7 +75,7 @@ export async function createSession(
   userId: string,
   payload: TerminalCreatePayload
 ): Promise<string> {
-  const sessionId = generateSessionId();
+  const sessionId = randomUUID();
   
   const session: TerminalSession = {
     sessionId,

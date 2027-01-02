@@ -11,6 +11,8 @@
  */
 
 const MAX_FAILURES = 5
+/** For one address from all senders together. Five would let anybody lock its owner out. */
+export const MAX_FAILURES_TOTAL = 50
 const WINDOW_MS = 15 * 60 * 1000 // 15 minutes
 const MAX_KEYS = 10_000 // the oldest address makes room, or made-up ones would fill the memory
 
@@ -28,14 +30,14 @@ function keyOf(email: string): string {
 }
 
 /** True when the key is currently locked out (too many recent failures). */
-export function isLockedOut(email: string, now: number = Date.now()): boolean {
+export function isLockedOut(email: string, now: number = Date.now(), max: number = MAX_FAILURES): boolean {
   const a = attempts.get(keyOf(email))
   if (!a) return false
   if (now - a.lastAt > WINDOW_MS) {
     attempts.delete(keyOf(email))
     return false
   }
-  return a.failures >= MAX_FAILURES
+  return a.failures >= max
 }
 
 /** Record a failed login; call after a rejected password. */
@@ -56,9 +58,24 @@ export function recordFailure(email: string, now: number = Date.now()): void {
   a.lastAt = now
 }
 
+/** Undo one recordFailure: the try said nothing about the password. */
+export function takeBack(email: string): void {
+  const a = attempts.get(keyOf(email))
+  if (a && a.failures > 0) a.failures -= 1
+}
+
 /** Clear the counter on a successful login. */
 export function recordSuccess(email: string): void {
   attempts.delete(keyOf(email))
+}
+
+/** Sender and address as one key. An address has no space, so none can pose as the other. */
+export const senderKey = (email: string, sender: string): string => `${keyOf(email)} ${sender}`
+
+/** Clear an address for all senders, after its owner set a new password. */
+export function clearLockouts(email: string): void {
+  const all = `${keyOf(email)} `
+  for (const key of attempts.keys()) if (`${key} `.startsWith(all)) attempts.delete(key)
 }
 
 /** Test helper: wipe all state. */

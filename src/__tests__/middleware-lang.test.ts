@@ -6,7 +6,8 @@ vi.mock('@/lib/rate-limiter', () => ({
   checkRateLimit: vi.fn(async () => ({ allowed: true, limit: 100, remaining: 99, resetTime: new Date() })),
 }))
 
-import { middleware } from '@/middleware'
+import { unstable_doesMiddlewareMatch } from 'next/experimental/testing/server'
+import { config, middleware } from '@/middleware'
 
 describe('middleware: language handed over from the landing', () => {
   it('keeps ?lang=de as the app language and redirects to the clean URL', async () => {
@@ -49,5 +50,16 @@ describe('middleware: what a page may connect to', () => {
     const plain = await connectSrc()
     vi.stubEnv('NEXT_PUBLIC_WS_URL', '; script-src *')
     expect(await connectSrc()).toEqual(plain)
+  })
+})
+
+describe('middleware: no way around it', () => {
+  const runs = (url: string): boolean => unstable_doesMiddlewareMatch({ config, nextConfig: {}, url })
+
+  // A made-up second call ending in .png used to skip rate limit and CSRF check
+  it('runs for every API address, however it ends', () => {
+    expect(runs('/api/trpc/stacks.create')).toBe(true)
+    expect(runs('/api/trpc/auth.register,x.png?batch=1')).toBe(true)
+    expect(runs('/logo.png')).toBe(false)
   })
 })

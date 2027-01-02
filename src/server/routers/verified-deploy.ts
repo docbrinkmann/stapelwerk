@@ -121,7 +121,14 @@ export const verifiedDeployRouter = createTRPCRouter({
 
       const data = { stackId: input.stackId, status: report.status, reportJson, signature, signedAt, updatedAt: new Date() }
       if (creditId) {
-        await ctx.prisma.verified_deploy_reports.update({ where: { id: creditId }, data })
+        // Only while it is still unused: another request may have spent it meanwhile
+        const { count } = await ctx.prisma.verified_deploy_reports.updateMany({
+          where: { id: creditId, status: 'paid', stackId: null },
+          data,
+        })
+        if (count !== 1) {
+          throw new TRPCError({ code: 'CONFLICT', message: 'This credit was just used for another report.' })
+        }
       } else {
         await ctx.prisma.verified_deploy_reports.create({ data: { id: reportId, userId: ctx.userId!, ...data } })
       }

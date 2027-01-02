@@ -32,6 +32,7 @@ const DEBOUNCE_MS = 250;
  */
 export function subscribeToStatus(client: WebSocket, stackId: string): void {
   const key = `status:${stackId}`;
+  if (clientSubscriptions.get(client)?.has(key)) return; // one listener each, or the others stay forever
   
   // Track client subscription
   if (!clientSubscriptions.has(client)) {

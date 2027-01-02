@@ -12,7 +12,6 @@ import { servicesRouter } from './routers/services'
 import { stacksRouter } from './routers/stacks'
 import { templatesRouter } from './routers/templates'
 import { deploymentsRouter } from './routers/deployments'
-import { logsRouter } from './routers/logs'
 import { terminalRouter } from './routers/terminal'
 import { usersRouter } from './routers/users'
 import { verifiedDeployRouter } from './routers/verified-deploy'
@@ -37,7 +36,6 @@ export const appRouter = createTRPCRouter({
   stacks: stacksRouter,
   templates: templatesRouter,
   deployments: deploymentsRouter,
-  logs: logsRouter,
   terminal: terminalRouter,
   users: usersRouter,
   verifiedDeploy: verifiedDeployRouter,

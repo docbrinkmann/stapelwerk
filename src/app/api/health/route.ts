@@ -112,32 +112,24 @@ async function checkDatabase(): Promise<ComponentHealth> {
     
     const responseTime = performance.now() - startTime
     
-    // Get basic database info (PostgreSQL compatible)
-    const versionResult = await prisma.$queryRaw<Array<{ version: string }>>`SELECT version() as version`
-    
     return {
       status: responseTime > 1000 ? 'degraded' : 'healthy',
       responseTime: Math.round(responseTime),
       message: responseTime > 1000 ? 'Database responding slowly' : 'Database connection healthy',
       lastCheck: new Date().toISOString(),
-      details: {
-        connected: true,
-        version: versionResult[0]?.version || 'unknown',
-        engine: 'postgresql',
-      },
+      details: { connected: true },
     }
   } catch (error) {
+    // Anyone may read this answer: the reason goes into the log only
+    console.error('Health check: database connection failed:', error)
     captureException(error as Error, { component: 'database_health_check' })
     
     return {
       status: 'unhealthy',
       responseTime: performance.now() - startTime,
-      message: `Database connection failed: ${(error as Error).message}`,
+      message: 'Database connection failed',
       lastCheck: new Date().toISOString(),
-      details: {
-        connected: false,
-        error: (error as Error).message,
-      },
+      details: { connected: false },
     }
   }
 }
@@ -237,7 +229,7 @@ async function checkRecommendationsService(): Promise<ComponentHealth> {
     return {
       status: 'unhealthy',
       responseTime: performance.now() - startTime,
-      message: `Recommendations service unavailable: ${(error as Error).message}`,
+      message: 'Recommendations service unavailable',
       lastCheck: new Date().toISOString(),
     }
   }
@@ -265,7 +257,6 @@ export async function GET(_request: NextRequest) {
       status: 'unhealthy',
       timestamp: new Date().toISOString(),
       error: 'Health check failed',
-      message: (error as Error).message,
     }, { 
       status: 503,
       headers: {

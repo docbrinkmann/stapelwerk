@@ -10,13 +10,14 @@ import { Label } from '@/components/ui/label'
 import { AlertCircle, Layers, Loader2 } from 'lucide-react'
 import { useT } from '@/lib/i18n/client'
 import { trpc } from '@/trpc/react-client'
+import { serviceBrowserQueryClient } from '@/lib/query/query-client'
 import { AuthAlert, AuthLink } from '../auth-card'
+import { localPath } from '../callback-url'
 
 function SignInForm() {
   const t = useT()
   const router = useRouter()
   const searchParams = useSearchParams()
-  const callbackUrl = searchParams?.get('callbackUrl') || '/dashboard'
   const passwordSet = searchParams?.get('password') === 'set'
   const config = trpc.auth.config.useQuery()
   const [error, setError] = useState<string | null>(null)
@@ -51,7 +52,8 @@ function SignInForm() {
         setError(t('landing.signinErrorInvalid'))
         return
       }
-      router.push(callbackUrl as any)
+      serviceBrowserQueryClient.clear() // answers of whoever was signed in before
+      router.push(localPath(searchParams?.get('callbackUrl'), window.location.origin) as any)
       router.refresh()
     } finally {
       setIsLoading(false)

@@ -330,13 +330,13 @@ export const communityRouter = createTRPCRouter({
       try {
         const { stackId } = input;
 
-        // Verify stack exists
+        // Only what the marketplace lists can be imported from it
         const stack = await ctx.prisma.stacks.findUnique({
           where: { id: stackId },
-          select: { id: true, status: true, importCount: true }
+          select: { id: true, status: true, isPublic: true, importCount: true }
         });
 
-        if (!stack) {
+        if (!stack?.isPublic || stack.status !== 'public') {
           throw new TRPCError({
             code: 'NOT_FOUND',
             message: 'Stack not found'
@@ -349,7 +349,7 @@ export const communityRouter = createTRPCRouter({
         // { increment: 1 } if contention ever matters.
         await ctx.prisma.stacks.update({
           where: { id: stackId },
-          data: { importCount: (stack.importCount ?? 0) + 1, updatedAt: new Date() }
+          data: { importCount: (stack.importCount ?? 0) + 1 }
         });
 
         return { success: true };

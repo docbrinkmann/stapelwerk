@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useEffect, useRef, useCallback } from 'react'
+import { memo, useState, useEffect, useRef, useCallback } from 'react'
 import { cn } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -34,6 +34,8 @@ interface LogViewerProps {
   showTimestamps?: boolean
   isStreaming?: boolean
   isLoading?: boolean
+  /** Shown instead of lines: why there are none. */
+  emptyText?: string
   onClear?: () => void
   onDownload?: () => void
   className?: string
@@ -71,7 +73,8 @@ const levelConfig: Record<LogLevel, {
   },
 }
 
-function LogEntryRow({ entry, showTimestamp }: { entry: LogEntry; showTimestamp: boolean }) {
+// memo: with a thousand lines on the page, a new one must not render them all again
+const LogEntryRow = memo(function LogEntryRow({ entry, showTimestamp }: { entry: LogEntry; showTimestamp: boolean }) {
   const t = useT()
   const config = levelConfig[entry.level] || levelConfig.info
   // UTC keeps log times consistent with server-side logs and deterministic in tests
@@ -104,7 +107,7 @@ function LogEntryRow({ entry, showTimestamp }: { entry: LogEntry; showTimestamp:
       <span className="text-foreground break-all">{entry.message}</span>
     </div>
   )
-}
+})
 
 export function LogViewer({
   logs,
@@ -113,6 +116,7 @@ export function LogViewer({
   showTimestamps = true,
   isStreaming = false,
   isLoading = false,
+  emptyText,
   onClear,
   onDownload,
   className,
@@ -120,7 +124,8 @@ export function LogViewer({
   const t = useT()
   const [searchQuery, setSearchQuery] = useState('')
   const [autoScroll, setAutoScroll] = useState(initialAutoScroll)
-  const [isPaused, setIsPaused] = useState(false)
+  const [frozen, setFrozen] = useState<LogEntry[] | null>(null) // what was there when paused
+  const isPaused = frozen !== null
   const [enabledLevels, setEnabledLevels] = useState<Set<LogLevel>>(
     new Set(['info', 'warn', 'error', 'debug', 'trace'])
   )
@@ -128,7 +133,7 @@ export function LogViewer({
   const wasAtBottomRef = useRef(true)
 
   // Filter logs based on search and level filters
-  const filteredLogs = logs
+  const filteredLogs = (frozen ?? logs)
     .filter(log => enabledLevels.has(log.level))
     .filter(log => {
       if (!searchQuery) return true
@@ -253,7 +258,7 @@ export function LogViewer({
           variant="outline"
           size="sm"
           className="h-8"
-          onClick={() => setIsPaused(!isPaused)}
+          onClick={() => setFrozen(isPaused ? null : logs)}
           aria-label={isPaused ? t('ops.resumeStreaming') : t('ops.pauseStreaming')}
           aria-pressed={isPaused}
         >
@@ -290,7 +295,7 @@ export function LogViewer({
             variant="outline"
             size="sm"
             className="h-8"
-            onClick={onClear}
+            onClick={() => { if (isPaused) setFrozen([]); onClear() }}
             aria-label={t('ops.clearLogs')}
           >
             <Trash2 className="h-4 w-4" aria-hidden="true" />
@@ -333,8 +338,8 @@ export function LogViewer({
             ))}
           </div>
         ) : filteredLogs.length === 0 ? (
-          <div className="flex items-center justify-center h-full text-muted-foreground">
-            {t('ops.noLogsToDisplay')}
+          <div className="flex items-center justify-center h-full px-6 text-center text-muted-foreground">
+            {logs.length === 0 && emptyText ? emptyText : t('ops.noLogsToDisplay')}
           </div>
         ) : (
           <div className="py-1">

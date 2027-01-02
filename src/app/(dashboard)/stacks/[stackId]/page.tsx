@@ -3,6 +3,7 @@
 import { useParams } from 'next/navigation'
 import Link from 'next/link'
 import { trpc } from '@/trpc/react-client'
+import { effectiveImageRef } from '@/lib/updates/effective-image'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -257,7 +258,7 @@ export default function StackOverviewPage() {
                     <div>
                       <p className="font-medium">{stackService.services?.name}</p>
                       <p className="text-sm text-muted-foreground">
-                        {stackService.services?.dockerImage || t('ops.noImage')}
+                        {effectiveImageRef({ service: stackService.services, configuration: stackService.stack_service_configurations }) || t('ops.noImage')}
                       </p>
                     </div>
                   </div>

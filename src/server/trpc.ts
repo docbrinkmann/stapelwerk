@@ -219,8 +219,11 @@ export const protectedProcedure = t.procedure
  * template / category / import management, which must never be reachable by an
  * anonymous or ordinary caller.
  */
+export const isAdmin = (ctx: Pick<Context, 'user' | 'userId'>): boolean =>
+  !!ctx.userId && (ctx.user as { role?: string } | null)?.role === 'admin'
+
 const enforceUserIsAdmin = t.middleware(async ({ ctx, next }) => {
-  if (!ctx.userId || (ctx.user as { role?: string } | undefined)?.role !== 'admin') {
+  if (!ctx.userId || !isAdmin(ctx)) {
     throw new TRPCError({ code: 'FORBIDDEN', message: 'Admin access required' })
   }
   return next({ ctx: { ...ctx, userId: ctx.userId } })

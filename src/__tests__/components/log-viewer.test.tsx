@@ -80,6 +80,23 @@ describe('LogViewer Component', () => {
     expect(infoLog).toBeInTheDocument()
   })
 
+  it('stands still while paused', () => {
+    const { rerender } = render(<LogViewer logs={mockLogs} />)
+    fireEvent.click(screen.getByRole('button', { name: /pause/i }))
+    const more = [...mockLogs, { ...mockLogs[0], id: '5', message: 'Written meanwhile' }]
+    rerender(<LogViewer logs={more} />)
+    expect(screen.queryByText('Written meanwhile')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: /resume/i }))
+    expect(screen.getByText('Written meanwhile')).toBeInTheDocument()
+  })
+
+  it('can be cleared while paused', () => {
+    render(<LogViewer logs={mockLogs} onClear={() => undefined} />)
+    fireEvent.click(screen.getByRole('button', { name: /pause/i }))
+    fireEvent.click(screen.getByRole('button', { name: /clear/i }))
+    expect(screen.queryByText('Application started successfully')).toBeNull()
+  })
+
   it('handles empty logs array', () => {
     render(<LogViewer logs={[]} />)
     

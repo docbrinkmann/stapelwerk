@@ -13,6 +13,7 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { useToast } from '@/components/ui/use-toast';
 import { useStackBuilder } from '@/stores/stack-builder';
 import { trpc } from '@/utils/trpc';
+import { api } from '@/trpc/client';
 import { useLocale, useT } from '@/lib/i18n/client';
 import { formatNumber } from '@/lib/i18n/messages';
 import {
@@ -178,10 +179,12 @@ const CommunityMarketplace: React.FC<CommunityMarketplaceProps> = ({
   const handleImportStack = async (stack: CommunityStack) => {
     setIsImporting(true);
     try {
+      // The list carries only what the cards show
+      const { services } = await api.stacks.getSharedStack.query({ shareId: stack.id });
       const stackData = {
         name: `${stack.name} (imported)`,
         description: stack.description,
-        services: stack.services
+        services
       };
 
       await importFromJSON(JSON.stringify(stackData));
@@ -208,8 +211,9 @@ variant: 'default'
     }
   };
 
-  const handleExportToFile = (stack: CommunityStack) => {
-    if (!stack.dockerCompose) {
+  const handleExportToFile = async (stack: CommunityStack) => {
+    const shared = await api.stacks.getSharedStack.query({ shareId: stack.id }).catch(() => null);
+    if (!shared?.dockerCompose) {
       toast({
         title: t('catalog.toastExportNotAvailableTitle'),
         description: t('catalog.composeNotAvailable'),
@@ -218,7 +222,7 @@ variant: 'default'
       return;
     }
 
-    const blob = new Blob([stack.dockerCompose], { type: 'text/yaml' });
+    const blob = new Blob([shared.dockerCompose], { type: 'text/yaml' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;

@@ -65,7 +65,7 @@ if (hostPort && containerPort && isPortInRange(hostPort) && isPortInRange(contai
   };
 
 const handleRemoveMapping = (toRemove: PortMapping) => {
-    onChange(portMappings.filter(m => !(m.containerPort === toRemove.containerPort && m.hostPort === toRemove.hostPort)));
+    onChange(portMappings.filter(m => m !== toRemove)); // not by number: 53/tcp and 53/udp are two
   };
 
 const isPortConflict = (port: number) => {

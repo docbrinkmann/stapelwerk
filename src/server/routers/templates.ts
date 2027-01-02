@@ -1,6 +1,8 @@
 import { z } from 'zod'
-import { createTRPCRouter, publicProcedure, protectedProcedure, adminProcedure } from '@/server/trpc'
+import { TRPCError } from '@trpc/server'
+import { createTRPCRouter, publicProcedure, protectedProcedure, adminProcedure, isAdmin } from '@/server/trpc'
 import { TemplateEngine } from '@/server/services/template-engine'
+import { canReadStack } from '@/server/utils/stack-access'
 import type { 
   TemplateCategory, 
   TemplateDifficulty, 
@@ -115,7 +117,7 @@ const rateTemplateSchema = z.object({
 const validateTemplateSchema = z.object({
   name: z.string().optional(),
   description: z.string().optional(),
-  serviceIds: z.array(z.number().positive()).optional(),
+  serviceIds: z.array(z.number().positive()).max(200).optional(),
   category: templateCategorySchema.optional(),
   difficulty: templateDifficultySchema.optional()
 })
@@ -137,7 +139,7 @@ export const templatesRouter = createTRPCRouter({
         category: input.category,
         difficulty: input.difficulty,
         featured: input.featured,
-        includeInactive: input.includeInactive,
+        includeInactive: input.includeInactive && isAdmin(ctx),
         minUsageCount: input.minUsageCount,
         createdBy: input.createdBy,
         dateRange: input.dateRange
@@ -155,8 +157,8 @@ export const templatesRouter = createTRPCRouter({
       const templateEngine = new TemplateEngine(ctx.prisma)
       
       const template = await templateEngine.getTemplateById(input.id)
-      if (!template) {
-        throw new Error('Template not found')
+      if (!template || (!template.isActive && !isAdmin(ctx))) {
+        throw new TRPCError({ code: 'NOT_FOUND', message: 'Template not found' })
       }
 
       // Fetch complete service details
@@ -357,7 +359,7 @@ export const templatesRouter = createTRPCRouter({
         limit: z.number().min(1).max(10).default(5)
       }),
       z.object({
-        currentServices: z.array(z.number().positive()).min(1, 'At least one service required'),
+        currentServices: z.array(z.number().positive()).min(1, 'At least one service required').max(200),
         maxResults: z.number().min(1).max(10).default(5),
         includePersonalized: z.boolean().optional()
       })
@@ -369,6 +371,7 @@ export const templatesRouter = createTRPCRouter({
 
       if ('stackId' in input) {
         limit = input.limit ?? 5
+        if (!(await canReadStack(ctx.prisma, input.stackId, ctx.userId))) return []
         const stackServices = await ctx.prisma.stack_services.findMany({
           where: { stackId: input.stackId },
           select: { serviceId: true }
@@ -425,7 +428,7 @@ export const templatesRouter = createTRPCRouter({
   /**
    * Get template usage history for analytics
    */
-  getUsageHistory: publicProcedure
+  getUsageHistory: adminProcedure
     .input(z.object({
       templateId: z.string().min(1, 'Template ID is required'),
       days: z.number().min(1).max(365).default(30)
@@ -493,7 +496,7 @@ export const templatesRouter = createTRPCRouter({
   /**
    * Get all versions of a template
    */
-  getVersions: publicProcedure
+  getVersions: adminProcedure
     .input(z.object({ templateId: z.string().min(1, 'Template ID is required') }))
     .query(async ({ input, ctx }) => {
       const templateEngine = new TemplateEngine(ctx.prisma)
@@ -503,7 +506,7 @@ export const templatesRouter = createTRPCRouter({
   /**
    * Get specific template version
    */
-  getVersion: publicProcedure
+  getVersion: adminProcedure
     .input(z.object({
       templateId: z.string().min(1, 'Template ID is required'),
       version: z.string().min(1, 'Version is required')
@@ -516,7 +519,7 @@ export const templatesRouter = createTRPCRouter({
   /**
    * Compare two template versions
    */
-  compareVersions: publicProcedure
+  compareVersions: adminProcedure
     .input(z.object({
       templateId: z.string().min(1, 'Template ID is required'),
       version1: z.string().min(1, 'First version is required'),
@@ -616,7 +619,7 @@ export const templatesRouter = createTRPCRouter({
   /**
    * Get template history/changelog
    */
-  getHistory: publicProcedure
+  getHistory: adminProcedure
     .input(z.object({
       templateId: z.string().min(1, 'Template ID is required'),
       limit: z.number().min(1).max(50).default(20)
@@ -664,7 +667,7 @@ export const templatesRouter = createTRPCRouter({
   /**
    * Get community insights and statistics
    */
-  getCommunityInsights: publicProcedure
+  getCommunityInsights: adminProcedure
     .query(async ({ ctx }) => {
       const templateEngine = new TemplateEngine(ctx.prisma)
       return await templateEngine.getCommunityInsights()
@@ -697,7 +700,7 @@ export const templatesRouter = createTRPCRouter({
   /**
    * Get detailed rating analysis
    */
-  getRatingAnalysis: publicProcedure
+  getRatingAnalysis: adminProcedure
     .input(z.object({ templateId: z.string().min(1, 'Template ID is required') }))
     .query(async ({ input, ctx }) => {
       const templateEngine = new TemplateEngine(ctx.prisma)
@@ -719,7 +722,7 @@ export const templatesRouter = createTRPCRouter({
   /**
    * Get template analytics dashboard data
    */
-  getAnalyticsDashboard: publicProcedure
+  getAnalyticsDashboard: adminProcedure
     .input(z.object({
       templateId: z.string().optional(),
       days: z.number().min(1).max(365).default(30)

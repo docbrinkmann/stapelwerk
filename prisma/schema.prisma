@@ -333,6 +333,8 @@ model stack_service_configurations {
   // client's traffic through a VPN container (leak-proof kill-switch). Null =
   // the default app-network. Additive column.
   networkMode          String?
+  // Image version when it is not the catalog's. Null = the catalog's. Additive column.
+  imageTag             String?
   createdAt            DateTime       @default(now())
   updatedAt            DateTime
   stack_services       stack_services @relation(fields: [stackServiceId], references: [id], onDelete: Cascade)

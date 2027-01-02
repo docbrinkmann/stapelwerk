@@ -199,6 +199,11 @@ services:
       TERMINAL_EXECUTOR: ${TERMINAL_EXECUTOR:-echo}
       TERMINAL_CONTAINER_PREFIX: ${TERMINAL_CONTAINER_PREFIX:-bms-}
       NEXTAUTH_SECRET: ${NEXTAUTH_SECRET:-}
+      # Live logs and terminal follow the plan, like deploying (hosted instance only)
+      BILLING_ENABLED: ${BILLING_ENABLED:-false}
+      # Pages that may connect besides those on the same host
+      NEXTAUTH_URL: ${NEXTAUTH_URL:?NEXTAUTH_URL is required}
+      ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-}
     volumes:
       # The single "this server" deploy target + terminal exec into stapelwerk_*
       - /var/run/docker.sock:/var/run/docker.sock

@@ -137,6 +137,25 @@ describe('terminal executor', () => {
     await cleanup()
   })
 
+  // Five of these used to block every terminal until the next restart
+  it('a terminal closed during its checks gives its place back', async () => {
+    process.env.TERMINAL_EXECUTOR = 'docker'
+    vi.stubEnv('TERMINAL_MAX_SESSIONS', '1')
+    const cleanup = await seedStack('s4', 'u1')
+    attachTerminalExecutor()
+
+    const { ws } = fakeClient()
+    closeTerminalSession(await createTerminalSession(ws, 'u1', { stackId: 's4' }))
+    await new Promise((r) => setTimeout(r, 20))
+    expect(httpRequests).toHaveLength(0)
+
+    createdSessions.push(await createTerminalSession(ws, 'u1', { stackId: 's4' }))
+    await new Promise((r) => setTimeout(r, 20))
+    expect(httpRequests).toHaveLength(1)
+    vi.unstubAllEnvs()
+    await cleanup()
+  })
+
   it("docker mode refuses another user's stack", async () => {
     process.env.TERMINAL_EXECUTOR = 'docker'
     const cleanup = await seedStack('s2', 'owner-2')

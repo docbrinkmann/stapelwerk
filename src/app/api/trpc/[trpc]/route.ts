@@ -8,6 +8,9 @@ const handler = (req: NextRequest) =>
     endpoint: '/api/trpc',
     req,
     router: appRouter,
+    // The rate limit counts requests, so one may not carry any number of calls.
+    // Far above what a page sends at once; the clients split at the same number.
+    maxBatchSize: 30,
     createContext: () => createTRPCContext({ req }),
     onError:
       process.env.NODE_ENV === 'development'

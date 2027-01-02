@@ -19,17 +19,13 @@ import type {
 } from './types';
 
 // Import handlers
-import {
-  subscribeToLogs,
-  unsubscribeFromLogs,
-  cleanupClientLogs,
-  getBufferStats,
-} from './handlers/logs';
+import { subscribeToLogs, unsubscribeFromLogs, openLogStreams } from './handlers/logs';
 
 import {
   createSession,
   handleInput,
   handleResize,
+  getSession,
   closeSession,
   cleanupClientTerminals,
   startSessionCleanup,
@@ -60,7 +56,6 @@ const ClientMessage = z.object({
       channel: text,
       action: text,
       stackId: text,
-      deploymentId: text,
       sessionId: text,
       containerId: text,
       serviceSlug: text,
@@ -109,6 +104,15 @@ async function wsCanStream(userId: string): Promise<boolean> {
   if (!isBillingEnabled()) return true;
   const { limits } = await effectivePlan(await getPrisma(), userId);
   return limits.deploy;
+}
+
+/** More than any page needs; listeners are shared by everyone on this server. */
+const MAX_SUBSCRIPTIONS = 50;
+const subscriptionKey = (channel: string, stackId?: string): string => `${channel}:${stackId}`;
+
+/** Only the connection that opened a terminal may close it. */
+function closeOwnSession(ws: WebSocket, sessionId: string): void {
+  if (getSession(sessionId)?.client === ws) closeSession(sessionId);
 }
 
 // Heartbeat interval
@@ -283,7 +287,7 @@ async function handleSubscribe(
   payload: SubscribePayload,
   requestId?: string
 ): Promise<void> {
-  const { channel, stackId, deploymentId, sessionId } = payload;
+  const { channel, stackId } = payload;
 
   if (!stackId && channel !== 'terminal') {
     sendError(ws, 'MISSING_STACK_ID', 'Stack ID required for subscription');
@@ -306,15 +310,29 @@ async function handleSubscribe(
     return;
   }
 
+  // The client may have left during the checks, then its cleanup is already over
+  if (clients.get(ws) !== state) return;
+
+  const key = subscriptionKey(channel, stackId);
+  if (state.subscriptions.size >= MAX_SUBSCRIPTIONS && !state.subscriptions.has(key)) {
+    sendError(ws, 'TOO_MANY_SUBSCRIPTIONS', `No more than ${MAX_SUBSCRIPTIONS} subscriptions per connection`);
+    return;
+  }
+
   switch (channel) {
-    case 'logs':
-      subscribeToLogs(ws, stackId!, deploymentId);
-      state.subscriptions.add(`logs:${stackId}`);
+    case 'logs': {
+      const refused = subscribeToLogs(ws, stackId!, state.userId);
+      if (refused) {
+        sendError(ws, 'TOO_MANY_STREAMS', refused);
+        return;
+      }
+      state.subscriptions.add(key);
       break;
+    }
 
     case 'status':
       subscribeToStatus(ws, stackId!);
-      state.subscriptions.add(`status:${stackId}`);
+      state.subscriptions.add(key);
       break;
 
     case 'terminal':
@@ -344,20 +362,20 @@ function handleUnsubscribe(
     case 'logs':
       if (stackId) {
         unsubscribeFromLogs(ws, stackId);
-        state.subscriptions.delete(`logs:${stackId}`);
+        state.subscriptions.delete(subscriptionKey(channel, stackId));
       }
       break;
 
     case 'status':
       if (stackId) {
         unsubscribeFromStatus(ws, stackId);
-        state.subscriptions.delete(`status:${stackId}`);
+        state.subscriptions.delete(subscriptionKey(channel, stackId));
       }
       break;
 
     case 'terminal':
       if (sessionId) {
-        closeSession(sessionId);
+        closeOwnSession(ws, sessionId);
       }
       break;
 
@@ -386,6 +404,7 @@ async function handleTerminalMessage(
         sendError(ws, 'PLAN_LIMIT', 'The terminal is a Pro feature.');
         break;
       }
+      if (clients.get(ws) !== state) break; // left during the check
       createSession(ws, state.userId, termPayload as unknown as TerminalCreatePayload);
       break;
 
@@ -399,7 +418,7 @@ async function handleTerminalMessage(
 
     case 'close':
       if (termPayload.sessionId) {
-        closeSession(termPayload.sessionId as string);
+        closeOwnSession(ws, termPayload.sessionId as string);
       }
       break;
 
@@ -415,7 +434,7 @@ function handleDisconnect(ws: WebSocket): void {
   console.log('[WS] Client disconnected');
 
   // Clean up all subscriptions
-  cleanupClientLogs(ws);
+  unsubscribeFromLogs(ws);
   cleanupClientTerminals(ws);
   cleanupClientStatus(ws);
 
@@ -509,13 +528,13 @@ function sendAck(ws: WebSocket, requestId?: string, success: boolean = true, mes
  */
 export function getServerStats(): {
   clients: number;
-  logs: Record<string, number>;
+  logs: number;
   terminal: { total: number; byStack: Record<string, number> };
   status: { total: number; byStack: Record<string, number>; cacheSize: number };
 } {
   return {
     clients: clients.size,
-    logs: getBufferStats(),
+    logs: openLogStreams(),
     terminal: getSessionStats(),
     status: getSubscriptionStats(),
   };
@@ -540,13 +559,6 @@ export function shutdownWSServer(wss: WebSocketServer): void {
 }
 
 // Re-export handlers for external use
-export {
-  subscribeToLogs,
-  unsubscribeFromLogs,
-  createLogEntry,
-  emitLog,
-} from './handlers/logs';
-
 export {
   createSession as createTerminalSession,
   sendOutput as sendTerminalOutput,

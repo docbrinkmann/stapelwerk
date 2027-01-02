@@ -271,6 +271,7 @@ async function authorizeDockerCreate(ev: CreateEvent): Promise<void> {
     fail(sessionId, `Container not allowed: ${container}`);
     return;
   }
+  if (!realSessions.has(sessionId)) return; // closed during the checks
 
   createDockerSession(sessionId, container, cols ?? 80, rows ?? 24);
 }
@@ -291,6 +292,9 @@ export function attachTerminalExecutor(): void {
       return;
     }
     if (mode === 'docker') {
+      // Takes its place before the checks: others opening at the same moment count,
+      // and a client that leaves meanwhile gives it back.
+      realSessions.set(ev.sessionId, { write: () => undefined, destroy: () => undefined });
       void authorizeDockerCreate(ev).catch((err) => {
         fail(ev.sessionId, `Terminal error: ${err instanceof Error ? err.message : String(err)}`);
       });

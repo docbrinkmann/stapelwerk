@@ -1,4 +1,4 @@
-import { createTRPCRouter, publicProcedure } from '../trpc'
+import { createTRPCRouter, publicProcedure, adminProcedure } from '../trpc'
 import { getVersion, getDeploymentEnvironment, getDatabaseUrl } from '@/lib/env'
 
 export const healthRouter = createTRPCRouter({
@@ -6,36 +6,13 @@ export const healthRouter = createTRPCRouter({
   check: publicProcedure.query(async ({ ctx }) => {
     const timestamp = new Date().toISOString()
     
-    // Check database connectivity
-    let dbStatus = 'unknown'
-    let dbDetails = {}
-    
+    // Anyone may ask: whether the database answers, not what it is or why it fails
+    let dbStatus = 'healthy'
     try {
-      // Test database connection with a simple query
       await ctx.prisma.$queryRaw`SELECT 1 as test`
-      dbStatus = 'healthy'
-      
-      // Get database info for PostgreSQL
-      try {
-        const versionResult = await ctx.prisma.$queryRaw<Array<{ version: string }>>`SELECT version() as version`
-        dbDetails = {
-          connected: true,
-          version: versionResult[0]?.version?.split(' ')[1] || 'unknown',
-          engine: 'postgresql'
-        }
-      } catch {
-        // Fallback for other databases
-        dbDetails = {
-          connected: true,
-          engine: 'database'
-        }
-      }
-    } catch (dbError) {
+    } catch (error) {
+      console.error('Health check: database connection failed:', error)
       dbStatus = 'unhealthy'
-      dbDetails = {
-        connected: false,
-        error: dbError instanceof Error ? dbError.message : 'Unknown database error'
-      }
     }
 
     const health = {
@@ -50,7 +27,7 @@ export const healthRouter = createTRPCRouter({
       },
       database: {
         status: dbStatus,
-        ...dbDetails
+        connected: dbStatus === 'healthy'
       },
       services: {
         nextjs: 'healthy',
@@ -80,7 +57,7 @@ export const healthRouter = createTRPCRouter({
   }),
 
   // System information
-  system: publicProcedure.query(async () => {
+  system: adminProcedure.query(async () => {
     const memUsage = process.memoryUsage()
     
     return {
@@ -100,7 +77,7 @@ export const healthRouter = createTRPCRouter({
   }),
 
   // Database health check
-  database: publicProcedure.query(async ({ ctx }) => {
+  database: adminProcedure.query(async ({ ctx }) => {
     try {
       const start = Date.now()
       await ctx.prisma.$queryRaw`SELECT 1 as test`

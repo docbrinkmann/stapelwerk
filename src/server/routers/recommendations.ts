@@ -2,6 +2,7 @@ import { z } from 'zod'
 import { createTRPCRouter, publicProcedure, protectedProcedure, adminProcedure } from '@/server/trpc'
 import { RecommendationService } from '@/server/services/recommendation-service'
 import { PatternAnalyzer } from '@/server/utils/pattern-analyzer'
+import { canReadStack } from '@/server/utils/stack-access'
 import type { RecommendationCategory, FeedbackAction } from '@/types/recommendations'
 
 // Input validation schemas
@@ -62,6 +63,8 @@ export const recommendationsRouter = createTRPCRouter({
   getForStack: publicProcedure
     .input(getRecommendationsSchema)
     .query(async ({ input, ctx }) => {
+      if (!(await canReadStack(ctx.prisma, input.stackId, ctx.userId))) return []
+
       // Get stack services
       const stackServices = await ctx.prisma.stack_services.findMany({
         where: { stackId: input.stackId },
@@ -455,6 +458,7 @@ export const recommendationsRouter = createTRPCRouter({
       
       const results = await Promise.all(
         input.stackIds.map(async (stackId) => {
+          if (!(await canReadStack(ctx.prisma, stackId, ctx.userId))) return { stackId, recommendations: [] }
           const stackServices = await ctx.prisma.stack_services.findMany({
             where: { stackId },
             include: {

@@ -44,7 +44,7 @@ const upgrade = (target: string): string =>
   `GET ${target} HTTP/1.1\r\nHost: x\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n` +
   'Sec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n'
 
-function server(executor: 'docker' | 'echo'): { port: () => number; alive: () => Promise<boolean> } {
+function server(executor: 'docker' | 'echo', nodeEnv = 'test'): { port: () => number; alive: () => Promise<boolean> } {
   let child: ChildProcess
   let port = 0
   beforeAll(async () => {
@@ -53,9 +53,10 @@ function server(executor: 'docker' | 'echo'): { port: () => number; alive: () =>
       env: {
         PATH: process.env.PATH,
         HOME: process.env.HOME,
-        NODE_ENV: 'test',
+        NODE_ENV: nodeEnv,
         TERMINAL_EXECUTOR: executor,
         NEXTAUTH_SECRET: 'x'.repeat(32),
+        NEXTAUTH_URL: 'https://app.example.com',
         WS_PORT: String(port),
         WS_HOST: '127.0.0.1',
       },
@@ -87,6 +88,44 @@ describe('without a login', () => {
     expect(await ws.alive()).toBe(true)
     await raw(ws.port(), ...chunks)
     expect(await ws.alive()).toBe(true)
+  })
+})
+
+/** How the server ends a connection that sends no login, 0 when it stays. */
+const closeCode = (url: string, origin?: string): Promise<number> =>
+  new Promise((resolve) => {
+    const client = new WebSocket(url, { origin })
+    client.on('message', (data) => {
+      if (JSON.parse(String(data)).payload?.requestId === 'connect') {
+        resolve(0)
+        client.terminate()
+      }
+    })
+    client.on('close', (code) => resolve(code))
+    client.on('unexpected-response', (_req, res) => resolve(res.statusCode ?? -1))
+    client.on('error', () => undefined)
+  })
+
+describe('where a connection comes from', () => {
+  const ws = server('echo')
+
+  // The browser sends the cookie along from every page of the same site
+  it('refuses pages of another host', async () => {
+    const url = `ws://127.0.0.1:${ws.port()}/ws?userId=u1`
+    expect(await closeCode(url, 'https://blog.example')).toBe(403)
+    expect(await closeCode(url, 'not an address')).toBe(403)
+    expect(await closeCode(url, 'http://127.0.0.1:3000')).toBe(0) // the app, another port
+    expect(await closeCode(url, 'https://app.example.com')).toBe(0) // behind a proxy that keeps the name to itself
+    expect(await closeCode(url, 'https://example.com')).toBe(403)
+    expect(await closeCode(url)).toBe(0) // no browser
+  })
+})
+
+describe('in production', () => {
+  const ws = server('echo', 'production')
+
+  it('echo mode wants a login too', async () => {
+    expect(await closeCode(`ws://127.0.0.1:${ws.port()}/ws?userId=somebody`)).toBe(4401)
   })
 })
 

@@ -42,6 +42,15 @@ describe('GET /api/health', () => {
     expect([res.status, body.status]).toEqual([200, 'healthy'])
   })
 
+  it('tells visitors whether it works, not what it runs on or why it fails', async () => {
+    expect(await (await check()).text()).not.toContain('PostgreSQL')
+    queryRaw.mockRejectedValue(new Error('connect ECONNREFUSED 10.0.0.5:5432'))
+    vi.advanceTimersByTime(PAST_CACHE_MS)
+    const text = await (await check()).text()
+    expect(text).toContain('unhealthy')
+    expect(text).not.toMatch(/ECONNREFUSED|10\.0\.0\.5/)
+  })
+
   it('is 503 while the database is down and 200 on the first check after it is back', async () => {
     queryRaw.mockRejectedValue(new Error('connect ECONNREFUSED'))
     expect((await check()).status).toBe(503)

@@ -43,6 +43,8 @@ matter more than the rest. If you are reviewing the code, start here:
   gated on three checks at once: an authenticated next-auth session, stack
   ownership in the database, and a container name confined to the stack's own
   `bms-<stackId>-*` project.
+- **Container logs** (`src/server/ws/handlers/logs.ts`). Read-only from the Docker
+  API, for the owner of the stack, and only containers of its compose project.
 - **Remote deploys over SSH** (`src/lib/deploy/remote-compose-executor.ts`).
   Key-based auth only (`BatchMode=yes`, `IdentitiesOnly=yes`); host and user
   are validated against a strict allowlist and passed as a single non-shell
