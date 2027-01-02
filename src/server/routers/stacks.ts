@@ -17,6 +17,7 @@ import { buildNetworkOverview } from '@/lib/network-overview';
 import { StackSlugGenerator } from '@/lib/utils/stack-slug-generator';
 import { StackServiceConfigValidator } from '@/lib/validation/stack-config-validator';
 import { effectivePlan, assertStackLimit } from '@/lib/billing/enforcement';
+import { backToReview } from '../utils/template-review';
 import crypto from 'crypto';
 
 // Define StackServiceConfigurationSchema locally
@@ -124,11 +125,11 @@ type StackEnvVar = { key: string; value: string; isSecret: boolean };
 const requireStackOwnerStrict = async (stackId: string, userId: string, prisma: any) => {
   const stack = await prisma.stacks.findUnique({
     where: { id: stackId },
-    select: { userId: true, envVars: true },
+    select: { userId: true, envVars: true, name: true, description: true },
   });
   if (!stack) throw new TRPCError({ code: 'NOT_FOUND', message: 'Stack not found' });
   if (stack.userId !== userId) throw new TRPCError({ code: 'FORBIDDEN', message: 'Access denied' });
-  return stack as { userId: string; envVars: string | null };
+  return stack as { userId: string; envVars: string | null; name: string; description: string | null };
 };
 
 const parseEnvVars = (raw: string | null | undefined): StackEnvVar[] => {
@@ -380,7 +381,7 @@ export const stacksRouter = createTRPCRouter({
     .mutation(async ({ input, ctx }) => {
       try {
         const userId = ctx.userId!;
-        const { name, description, services = [], isPublic = false, status = StackStatus.DRAFT, isTemplate = false } = input;
+        const { name, description, services = [], isPublic = false, status = StackStatus.DRAFT } = input;
 
         // Plan gate: enforce the saved-stack limit (self-host ⇒ unlimited).
         const ep = await effectivePlan(ctx.prisma, userId);
@@ -422,7 +423,6 @@ export const stacksRouter = createTRPCRouter({
               slug,
               userId,
               isPublic,
-              isTemplate,
               status,
               updatedAt: new Date()
             }
@@ -529,10 +529,16 @@ export const stacksRouter = createTRPCRouter({
         const userId = ctx.userId!;
         const { id, name, description, services, isPublic, status } = input;
 
-        await requireStackOwnerStrict(id, userId, ctx.prisma);
+        const stack = await requireStackOwnerStrict(id, userId, ctx.prisma);
+        const contentChanged =
+          services !== undefined ||
+          (name !== undefined && name !== stack.name) ||
+          (description !== undefined && description !== stack.description);
 
         // Update stack in a transaction
         const updatedStack = await ctx.prisma.$transaction(async (tx) => {
+          if (contentChanged) await backToReview(tx, id);
+
           // Update basic stack information
           const updateData: any = {};
           if (name !== undefined) updateData.name = name;
@@ -706,6 +712,8 @@ export const stacksRouter = createTRPCRouter({
 
         // Add service to stack in transaction
         const updatedStack = await ctx.prisma.$transaction(async (tx) => {
+          await backToReview(tx, stackId);
+
           // Determine order
           let serviceOrder = order;
           if (!serviceOrder) {
@@ -802,6 +810,7 @@ export const stacksRouter = createTRPCRouter({
         }
 
         // Remove service from stack (cascade will handle configuration)
+        await backToReview(ctx.prisma, stackId);
         await ctx.prisma.stack_services.delete({
           where: { id: stackService.id }
         });
@@ -870,6 +879,7 @@ export const stacksRouter = createTRPCRouter({
           networkMode: (configuration as { networkMode?: string }).networkMode ?? null
         };
 
+        await backToReview(ctx.prisma, stackId);
         let updatedConfig;
         if (stackService.stack_service_configurations) {
           // Update existing configuration
@@ -917,6 +927,7 @@ export const stacksRouter = createTRPCRouter({
         // through the stack's services -> categories relation.
         const filters: any = {
           status: 'public',
+          isPublic: true,
           isTemplate: true,
           ...templateCategoryFilter(category)
         };
@@ -1101,8 +1112,8 @@ export const stacksRouter = createTRPCRouter({
           });
         }
 
-        // Check if stack is public or shared
-        if (!stack.isPublic && stack.status !== 'public') {
+        // The owner's switch alone decides, an approved template can be withdrawn too
+        if (!stack.isPublic) {
           throw new TRPCError({
             code: 'FORBIDDEN',
             message: 'This stack is not publicly accessible'
@@ -1159,7 +1170,7 @@ export const stacksRouter = createTRPCRouter({
               { maskSecrets: true },
             );
             dockerCompose =
-              '# Shared view — secret values are masked ("<secret>").\n' +
+              '# Shared view — secret values are masked ("<secret>"), and so is every value the author changed.\n' +
               '# Import this stack to generate real secrets, or set your own before deploying.\n' +
               yaml;
           }
@@ -1384,7 +1395,7 @@ export const stacksRouter = createTRPCRouter({
         key: z.string().min(1).max(200),
         value: z.string().max(10000),
         isSecret: z.boolean(),
-      })),
+      })).max(500),
     }))
     .mutation(async ({ ctx, input }) => {
       await requireStackOwnerStrict(input.stackId, ctx.userId!, ctx.prisma);

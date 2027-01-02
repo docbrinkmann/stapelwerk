@@ -49,8 +49,11 @@ const stackData = stacks.map(stack => ({
       const stack = stackData[i]
       if (stack.services.length < 2) continue
       
-      // Generate combinations of different sizes
-      for (let size = 2; size <= Math.min(stack.services.length, 5); size++) {
+      // Generate combinations of different sizes. Pairs and triples only for large
+      // stacks: all 58 catalog services in one stack give 5 million combinations
+      // of up to five, more than the server's memory holds.
+      const maxSize = stack.services.length > 15 ? 3 : 5
+      for (let size = 2; size <= Math.min(stack.services.length, maxSize); size++) {
         const combinations = this.generateCombinations(stack.services, size)
         
         for (const combination of combinations) {

@@ -7,6 +7,7 @@ import {
   type PersistedStack,
 } from '../stack-persistence'
 import { dbStackServicesToPersisted } from '@/lib/deploy/persisted-stack'
+import { stripContainerNames } from '@/lib/deploy/compose-executor'
 import type { Service } from '@/types/service'
 import type { StackService } from '@/types/stack'
 
@@ -172,16 +173,40 @@ describe('generateComposeWithSecrets — maskSecrets (public shared view)', () =
     expect(yamlParse(yaml).services.postgresql.environment.POSTGRES_PASSWORD).toBe(SECRET_PLACEHOLDER)
   })
 
-  it('masks secret-looking custom env vars the catalog does not describe', () => {
-    const stack = buildStack()
-    stack.services[1].configuration.environmentVariables = {
-      API_TOKEN: 'tok_live_123',
-      LOG_LEVEL: 'info',
+  // A name never tells whether a value is secret, so everything the owner typed
+  // is hidden and only the public catalog defaults remain.
+  it('masks every value the owner typed, whatever its name', () => {
+    const typed = {
+      API_TOKEN: 'typed-1', SMTP_PASS: 'typed-2', REDIS_URL: 'redis://:typed-3@cache', DATABASE_DSN: 'typed-4',
+      APP_KEY: 'typed-5', BASIC_AUTH: 'typed-6', LOG_LEVEL: 'typed-7',
     }
+    const stack = buildStack()
+    stack.services[0].configuration.environmentVariables = { POSTGRES_DB: 'typed-8', POSTGRES_USER: 'typed-9; id' }
+    stack.services[1].configuration.environmentVariables = typed
+    const { yaml } = generateComposeWithSecrets(stack, { maskSecrets: true })
+    expect(yaml).not.toContain('typed')
+    const doc = yamlParse(yaml)
+    expect(Object.keys(doc.services.nginx.environment)).toEqual(Object.keys(typed))
+    expect(new Set(Object.values(doc.services.nginx.environment))).toEqual(new Set([SECRET_PLACEHOLDER]))
+    // The healthcheck follows whatever user the importer sets.
+    expect(doc.services.postgresql.healthcheck.test).toEqual(['CMD-SHELL', 'pg_isready -U "$$POSTGRES_USER"'])
+  })
+
+  it('hides the folders of the host', () => {
+    const stack = buildStack()
+    stack.services[1].configuration.volumeMounts = [
+      { hostPath: '/mnt/anna/taxes', containerPath: '/usr/share/nginx/html', readOnly: true },
+    ]
+    const { yaml } = generateComposeWithSecrets(stack, { maskSecrets: true })
+    expect(yaml).not.toContain('anna')
+    expect(yamlParse(yaml).services.nginx.volumes).toContain('./nginx_nginx_html:/usr/share/nginx/html:ro')
+  })
+
+  it('keeps a catalog default the builder filled in', () => {
+    const stack = buildStack()
+    stack.services[0].configuration.environmentVariables = { POSTGRES_DB: 'app', POSTGRES_USER: '' }
     const doc = yamlParse(generateComposeWithSecrets(stack, { maskSecrets: true }).yaml)
-    expect(doc.services.nginx.environment.API_TOKEN).toBe(SECRET_PLACEHOLDER)
-    // Non-secret custom vars are left intact.
-    expect(doc.services.nginx.environment.LOG_LEVEL).toBe('info')
+    expect(doc.services.postgresql.environment).toMatchObject({ POSTGRES_DB: 'app', POSTGRES_USER: 'postgres' })
   })
 })
 
@@ -227,7 +252,8 @@ describe('dbStackServicesToPersisted — DB rows → compose input', () => {
       ).yaml,
     )
     expect(doc.services.postgresql.environment.POSTGRES_PASSWORD).toBe(SECRET_PLACEHOLDER)
-    expect(doc.services.postgresql.environment.POSTGRES_DB).toBe('app')
+    // Not a catalog default, so it counts as the owner's own value.
+    expect(doc.services.postgresql.environment.POSTGRES_DB).toBe(SECRET_PLACEHOLDER)
   })
 
   // Regression: SaveStackModal persists the RECORD shape (portMappings
@@ -383,6 +409,35 @@ describe('generateComposeWithSecrets — postgres data volume', () => {
     const doc = yamlParse(generateComposeWithSecrets(stack).yaml)
     expect(doc.services.postgresql.volumes).toContain('/srv/init:/docker-entrypoint-initdb.d')
     expect(doc.services.nginx.volumes).toContain(`/srv/x:${OLD}`)
+  })
+})
+
+// Compose replaces `$NAME` in the file with the variables of whoever runs it
+describe('generateComposeWithSecrets — what compose reads is what was typed', () => {
+  it('escapes `$`, except in a folder, where it can only be meant', () => {
+    const stack = buildStack()
+    Object.assign(stack.services[1].configuration, {
+      environmentVariables: { A: 'pa$$word', B: '$NEXTAUTH_SECRET' },
+      volumeMounts: [{ hostPath: '/mnt/${DISK}/media', containerPath: '/media' }],
+      dependsOn: ['${DATABASE_URL}'],
+      imageTag: '$TAG',
+    })
+    const nginx = yamlParse(generateComposeWithSecrets(stack).yaml).services.nginx
+    expect(nginx.environment).toEqual({ A: 'pa$$$$word', B: '$$NEXTAUTH_SECRET' })
+    expect(nginx.depends_on).toEqual(['$${DATABASE_URL}'])
+    expect(nginx.image).toBe('nginx:$$TAG')
+    expect(nginx.volumes).toContain('/mnt/${DISK}/media:/media')
+  })
+
+  // compose reads YAML 1.1: unquoted, these become 1000, 8, true and a timestamp
+  it('quotes values that look like something else, also after the deploy step', () => {
+    const typed = { A: '1_000', B: '010', C: 'yes', D: '2024-01-01', E: '12:30:45' }
+    const stack = buildStack()
+    stack.services[1].configuration.environmentVariables = typed
+    const { yaml } = generateComposeWithSecrets(stack)
+    for (const text of [yaml, stripContainerNames(yaml)]) {
+      for (const value of Object.values(typed)) expect(text).toContain(`"${value}"`)
+    }
   })
 })
 

@@ -51,6 +51,14 @@ export function parseLocale(value: string | undefined | null): Locale {
   return value === 'de' ? 'de' : 'en'
 }
 
+/**
+ * Group a number the way the APP language does (`de` → 1.500, `en` → 1,500),
+ * never the browser/server language of the runtime rendering the page.
+ */
+export function formatNumber(locale: Locale, value: number): string {
+  return new Intl.NumberFormat(locale).format(value)
+}
+
 export type Translate = (key: MessageKey, vars?: Record<string, string | number>) => string
 
 /** Build a translate function for a locale. Falls back EN → key, never throws. */

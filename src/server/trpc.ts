@@ -3,6 +3,7 @@ import { z } from 'zod'
 import { prisma } from '@/lib/db-utils'
 import type { NextRequest } from 'next/server'
 import { getToken } from 'next-auth/jwt'
+import { sessionUser } from '@/lib/session-user'
 import { createPerformanceMiddleware } from '../lib/monitoring/trpc-performance-middleware'
 import { createOtelTracingMiddleware } from '../lib/monitoring/trpc-otel-middleware'
 
@@ -16,13 +17,11 @@ export const createTRPCContext = async (opts: { req?: NextRequest, user?: any, u
   let role: string | undefined = opts.user?.role
 
   if (!userId && opts.req) {
-    try {
-      const token = await getToken({ req: opts.req as any })
-      userId = (token?.userId as string | undefined) ?? (token?.sub ?? undefined)
-      role = (token?.role as string | undefined) ?? role
-    } catch {
-      // No/invalid session — stay anonymous; protectedProcedure rejects later
-    }
+    // No/invalid session: stay anonymous, protectedProcedure rejects later
+    const token = await getToken({ req: opts.req as any }).catch(() => null)
+    const account = await sessionUser(prisma, token)
+    userId = account?.id
+    role = account?.role
   }
 
   // ctx.user carries id + role so admin procedures (ensureAdmin) work over HTTP.
@@ -82,16 +81,6 @@ const rateLimitMiddleware = t.middleware(async ({ ctx, next, path, type }) => {
   const key = `rate_limit:${path}:${ip}:${ctx.userId || 'anonymous'}`
   
   // Simple in-memory rate limiting for now (Redis implementation in separate file)
-  // In production, use Redis-based rate limiting
-  
-  return next()
-})
-
-const strictRateLimitMiddleware = t.middleware(async ({ ctx, next, path, type }) => {
-  const ip = getClientIP(ctx.req)
-  const key = `rate_limit_strict:${path}:${ip}:${ctx.userId || 'anonymous'}`
-  
-  // Simple in-memory rate limiting for now
   // In production, use Redis-based rate limiting
   
   return next()
@@ -205,9 +194,9 @@ const inputSanitizationMiddleware = t.middleware(async ({ input, next }) => {
  * Middleware chain order (outermost to innermost):
  * 1. otelTracingMiddleware - OpenTelemetry distributed tracing
  * 2. performanceMiddleware - Performance metrics collection
- * 3. rateLimitMiddleware/strictRateLimitMiddleware - Rate limiting
+ * 3. rateLimitMiddleware - Rate limiting
  * 4. inputSanitizationMiddleware - Input sanitization
- * 5. enforceUserIsAuthenticated - Authentication (protected/strict only)
+ * 5. enforceUserIsAuthenticated - Authentication (protected only)
  */
 export const createTRPCRouter = t.router
 // NOTE: inputSanitizationMiddleware was removed from these chains on purpose.
@@ -223,12 +212,6 @@ export const protectedProcedure = t.procedure
   .use(otelTracingMiddleware)
   .use(performanceMiddleware)
   .use(rateLimitMiddleware)
-  .use(enforceUserIsAuthenticated)
-
-export const strictProcedure = t.procedure
-  .use(otelTracingMiddleware)
-  .use(performanceMiddleware)
-  .use(strictRateLimitMiddleware)
   .use(enforceUserIsAuthenticated)
 
 /**

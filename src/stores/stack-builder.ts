@@ -4,7 +4,7 @@ import { immer } from 'zustand/middleware/immer';
 import { useShallow } from 'zustand/react/shallow';
 import type { Service, ServiceEnvVar } from '../types/service';
 import type { StackService, StackServiceConfiguration } from '../types/stack';
-import { stackPersistence, type PersistedStack } from '../lib/stack-persistence';
+import { completeSecrets, stackPersistence, type PersistedStack } from '../lib/stack-persistence';
 import { DEFAULT_TARGET_PROFILE_ID } from '../lib/resource-profiles';
 
 export interface StackBuilderState {
@@ -16,6 +16,9 @@ export interface StackBuilderState {
 
   // Stack services
   services: StackService[];
+
+  // Passwords made up for these services, see PersistedStack
+  secrets: Record<string, string>;
 
   // State management
   isDirty: boolean;
@@ -72,6 +75,7 @@ const initialState = {
   description: '',
   isPublic: false,
   services: [],
+  secrets: {},
   isDirty: false,
   autoSaveEnabled: true,
   targetProfileId: DEFAULT_TARGET_PROFILE_ID,
@@ -175,12 +179,25 @@ const validateStack = (state: Pick<StackBuilderState, 'name' | 'services'>): str
 
 // Helper function to update computed properties - defined outside to prevent dependency issues
 const updateComputedProperties = (state: any) => {
+  // Runs on every change, clear, load and import: the database copy behind `id`
+  // is no longer this stack, so sharing or submitting has to save it again.
+  state.id = undefined;
+  state.secrets = completeSecrets(state.services, state.secrets);
   const validationErrors = validateStack(state);
   state.isValid = validationErrors.length === 0;
   state.validationErrors = validationErrors;
   state.totalServices = state.services.length;
   state.hasChanges = state.isDirty;
 };
+
+/** What a save or an export of the current builder state contains. */
+const toPersistedStack = (state: StackBuilderState): PersistedStack => ({
+  name: state.name,
+  description: state.description,
+  isPublic: state.isPublic,
+  services: state.services,
+  secrets: state.secrets,
+});
 
 export const useStackBuilderStore = create<StackBuilderState>()(
   persist(
@@ -286,7 +303,10 @@ export const useStackBuilderStore = create<StackBuilderState>()(
         if (stackData.name !== undefined) state.name = stackData.name;
         if (stackData.description !== undefined) state.description = stackData.description;
         if (stackData.isPublic !== undefined) state.isPublic = stackData.isPublic;
-        if (stackData.services !== undefined) state.services = stackData.services;
+        if (stackData.services !== undefined) {
+          state.services = stackData.services;
+          state.secrets = stackData.secrets ?? {};
+        }
         state.isDirty = false;
         updateComputedProperties(state);
       }),
@@ -303,16 +323,8 @@ export const useStackBuilderStore = create<StackBuilderState>()(
       
       // Persistence methods
       saveAsDraft: async () => {
-        const state = get();
-        const stackData: PersistedStack = {
-          name: state.name,
-          description: state.description,
-          isPublic: state.isPublic,
-          services: state.services,
-        };
-        
         try {
-          await stackPersistence.saveToLocalStorage(stackData, { isDraft: true });
+          await stackPersistence.saveToLocalStorage(toPersistedStack(get()), { isDraft: true });
           set((draft) => {
             draft.lastSaved = new Date();
             draft.isDirty = false;
@@ -324,13 +336,7 @@ export const useStackBuilderStore = create<StackBuilderState>()(
       },
       
       savePermanently: async () => {
-        const state = get();
-        const stackData: PersistedStack = {
-          name: state.name,
-          description: state.description,
-          isPublic: state.isPublic,
-          services: state.services,
-        };
+        const stackData = toPersistedStack(get());
 
         try {
           // Save to local storage first as backup
@@ -356,27 +362,9 @@ export const useStackBuilderStore = create<StackBuilderState>()(
         }
       },
       
-      exportDockerCompose: () => {
-        const state = get();
-        const stackData: PersistedStack = {
-          name: state.name,
-          description: state.description,
-          isPublic: state.isPublic,
-          services: state.services,
-        };
-        return stackPersistence.exportToDockerCompose(stackData);
-      },
+      exportDockerCompose: () => stackPersistence.exportToDockerCompose(toPersistedStack(get())),
       
-      exportAsJSON: () => {
-        const state = get();
-        const stackData: PersistedStack = {
-          name: state.name,
-          description: state.description,
-          isPublic: state.isPublic,
-          services: state.services,
-        };
-        return stackPersistence.exportAsJSON(stackData);
-      },
+      exportAsJSON: () => stackPersistence.exportAsJSON(toPersistedStack(get())),
       
       importFromJSON: (jsonContent: string) => set((state) => {
         try {
@@ -406,6 +394,7 @@ export const useStackBuilderStore = create<StackBuilderState>()(
                   configuration: entry.configuration ?? createDefaultConfiguration(service),
                 };
               });
+            state.secrets = {};
           }
           state.isDirty = true;
           updateComputedProperties(state);
@@ -443,13 +432,7 @@ export const useStackBuilderStore = create<StackBuilderState>()(
         stackPersistence.startAutoSave(() => {
           const currentState = get();
           if (!currentState.name || currentState.services.length === 0) return null;
-          
-          return {
-            name: currentState.name,
-            description: currentState.description,
-            isPublic: currentState.isPublic,
-            services: currentState.services,
-          };
+          return toPersistedStack(currentState);
         });
       },
       
@@ -464,13 +447,7 @@ export const useStackBuilderStore = create<StackBuilderState>()(
           stackPersistence.startAutoSave(() => {
             const currentState = get();
             if (!currentState.name || currentState.services.length === 0) return null;
-            
-            return {
-              name: currentState.name,
-              description: currentState.description,
-              isPublic: currentState.isPublic,
-              services: currentState.services,
-            };
+            return toPersistedStack(currentState);
           });
         } else {
           stackPersistence.stopAutoSave();
@@ -505,9 +482,16 @@ export const useStackBuilderStore = create<StackBuilderState>()(
         description: state.description,
         isPublic: state.isPublic,
         services: state.services,
+        secrets: state.secrets,
         isDirty: state.isDirty,
         targetProfileId: state.targetProfileId,
       }),
+      // 1: drafts keep their made-up passwords
+      version: 1,
+      migrate: (draft) => {
+        const old = draft as StackBuilderState;
+        return { ...old, secrets: completeSecrets(old.services ?? []) };
+      },
       onRehydrateStorage: () => (state) => {
         // A corrupt / thin persisted stack (e.g. a service with no `service`
         // object, a missing category, or a non-array config) would crash the
@@ -525,6 +509,7 @@ export const useStackBuilderStore = create<StackBuilderState>()(
                 category: s.service.category ?? { id: 0, name: 'Uncategorized' },
               },
               configuration: {
+                ...s.configuration, // VPN routing, image version
                 environmentVariables:
                   s.configuration && s.configuration.environmentVariables && typeof s.configuration.environmentVariables === 'object'
                     ? s.configuration.environmentVariables

@@ -46,7 +46,7 @@ interface ImportResult {
 }
 
 interface ExportOptions {
-  format: 'json' | 'yaml' | 'zip';
+  format: 'json' | 'yaml';
   includeMetadata: boolean;
   includeDocumentation: boolean;
   includeConfigurations: boolean;
@@ -79,8 +79,7 @@ const BulkImportExportManager: React.FC<BulkImportExportManagerProps> = ({
 
   const { 
     importFromJSON, 
-    exportAsJSON,
-    exportDockerCompose 
+    exportAsJSON
   } = useStackPersistence();
   
   // Use the service directly for accessing multiple stacks
@@ -287,7 +286,8 @@ const BulkImportExportManager: React.FC<BulkImportExportManagerProps> = ({
         return;
       }
 
-      if (exportOptions.separateFiles) {
+      // A compose file holds one stack
+      if (exportOptions.separateFiles || exportOptions.format === 'yaml') {
         // Export each stack as a separate file
         for (let i = 0; i < stacks.length; i++) {
           const stack = stacks[i];
@@ -295,6 +295,7 @@ const BulkImportExportManager: React.FC<BulkImportExportManagerProps> = ({
           if (exportOptions.format === 'json') {
             const stackData = {
               ...stack,
+              secrets: undefined, // made up for the owner, JSON is for passing on
               metadata: exportOptions.includeMetadata ? {
                 exportedAt: new Date().toISOString(),
                 version: '1.0.0',
@@ -312,7 +313,7 @@ const BulkImportExportManager: React.FC<BulkImportExportManagerProps> = ({
             URL.revokeObjectURL(url);
           } else if (exportOptions.format === 'yaml') {
             // Export as Docker Compose YAML
-            const dockerCompose = exportDockerCompose(); // This would need the stack data
+            const dockerCompose = stackPersistence.exportToDockerCompose(stack);
             const blob = new Blob([dockerCompose], { type: 'text/yaml' });
             const url = URL.createObjectURL(blob);
             const a = document.createElement('a');
@@ -335,6 +336,7 @@ const BulkImportExportManager: React.FC<BulkImportExportManagerProps> = ({
           } : undefined,
           stacks: stacks.map(stack => ({
             ...stack,
+            secrets: undefined,
             documentation: exportOptions.includeDocumentation ? stack.description : undefined
           }))
         };
@@ -549,7 +551,7 @@ variant: 'default'
           <div>
             <Label>{t('catalog.exportFormat')}</Label>
             <div className="flex gap-2 mt-1">
-              {['json', 'yaml', 'zip'].map((format) => (
+              {['json', 'yaml'].map((format) => (
                 <Button
                   key={format}
                   variant={exportOptions.format === format ? 'default' : 'outline'}
@@ -637,7 +639,7 @@ variant: 'default'
         <AlertDescription>
           {t('catalog.stacksAvailableForExport', { count: getLocalStacks().length })}
           {' '}
-          {exportOptions.separateFiles
+          {exportOptions.separateFiles || exportOptions.format === 'yaml'
             ? t('catalog.eachStackSeparateFile')
             : t('catalog.allStacksCombined')
           }

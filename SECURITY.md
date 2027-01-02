@@ -35,6 +35,10 @@ matter more than the rest. If you are reviewing the code, start here:
   The WebSocket service mounts the Docker socket and can run `docker compose`
   locally or over SSH. It is guarded by a shared bearer token
   (`DEPLOY_BRIDGE_TOKEN`) and only ever operates on `bms-*` compose projects.
+  Only admins can deploy. On this server a stack may not mount system folders, and
+  paths with `..`, `~` or `$NAME` are refused (`src/lib/deploy/bind-mount-guard.ts`).
+  Still, make nobody an admin who should not control the host: the guard cannot see
+  symlinks there.
 - **The stack terminal** (`server/terminal-executor.ts`). Docker-mode exec is
   gated on three checks at once: an authenticated next-auth session, stack
   ownership in the database, and a container name confined to the stack's own

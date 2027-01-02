@@ -45,7 +45,8 @@ describe('TemplateEngine', () => {
         findUnique: vi.fn()
       },
       stack: {
-        findUnique: vi.fn()
+        findUnique: vi.fn(),
+        updateMany: vi.fn()
       },
       stackService: {
         findMany: vi.fn().mockResolvedValue([]),
@@ -479,6 +480,10 @@ describe('TemplateEngine', () => {
       const result = await engine.applyTemplateToStack('tpl-web-dev', 'stack-123', 'user-456')
 
       expect(result.servicesAdded).toBe(2)
+      // New services in an approved template need a new approval.
+      expect(mockPrisma.stack.updateMany).toHaveBeenCalledWith(
+        expect.objectContaining({ where: { id: 'stack-123', status: 'public' } })
+      )
       expect(mockPrisma.stackService.create).toHaveBeenCalledTimes(2)
       expect(mockPrisma.templateUsage.create).toHaveBeenCalledWith({
         data: expect.objectContaining({ servicesAdded: 2 })

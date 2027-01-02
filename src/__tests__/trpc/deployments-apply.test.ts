@@ -3,7 +3,7 @@ import { appRouter } from '@/server/root'
 import { createTRPCContext } from '@/server/trpc'
 
 async function createCaller(userId?: string) {
-  const ctx = await createTRPCContext({ userId })
+  const ctx = await createTRPCContext({ user: userId ? { id: userId, role: 'admin' } : undefined }) // targets take an admin
   return appRouter.createCaller(ctx)
 }
 

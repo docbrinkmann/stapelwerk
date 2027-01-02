@@ -1,5 +1,6 @@
 import { PrismaClient } from '@prisma/client'
 import { randomUUID } from 'crypto'
+import { backToReview } from '../utils/template-review'
 import { 
   UseCaseTemplate, 
   CreateTemplateInput, 
@@ -250,6 +251,7 @@ const servicesRaw = await this.prisma.services.findMany({
     // current max — so template-applied services behave identically to
     // manually-added ones.
     const servicesAdded = await this.prisma.$transaction(async (tx: any) => {
+      if (toAdd.length > 0) await backToReview(tx, stackId)
       const maxOrder = await tx.stack_services.aggregate({
         where: { stackId },
         _max: { order: true }

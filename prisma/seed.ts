@@ -1,6 +1,7 @@
 import { PrismaClient } from '@prisma/client'
 import { hashPassword } from '../src/lib/password'
-import { shouldResetCatalog, shouldSeedDemoUser } from './seed-guard'
+import { SEEDED_ADMIN_EMAIL } from '../src/lib/auth-tokens'
+import { hasPublicPassword, initialAdminPassword, shouldResetCatalog, shouldSeedDemoUser } from './seed-guard'
 
 const prisma = new PrismaClient()
 
@@ -1223,31 +1224,33 @@ async function main() {
     })
   }
 
-  // Demo login user for local development and self-host (the initial
-  // single-user admin); owns the sample stack so the dashboard and /stacks show
-  // data right after signing in. Never on the hosted instance — see seed-guard.
+  // Login user for local development and self-host (the initial single-user
+  // admin); owns the sample stack so the dashboard and /stacks show data right
+  // after signing in. Never on the hosted instance — see seed-guard.
+  const email = SEEDED_ADMIN_EMAIL
+  let login = 'skipped (hosted instance: BILLING_ENABLED=true)'
   if (shouldSeedDemoUser()) {
-    const demoPassword = process.env.SEED_DEMO_PASSWORD || 'demo1234'
-    const demoUser = await prisma.users.upsert({
-      where: { email: 'demo@stapelwerk.dev' },
-      // Single-user setup: the demo user is also the admin (reviews template submissions)
-      update: { passwordHash: hashPassword(demoPassword), role: 'admin' },
-      create: {
-        id: crypto.randomUUID(),
-        email: 'demo@stapelwerk.dev',
-        name: 'Demo User',
-        passwordHash: hashPassword(demoPassword),
-        role: 'admin',
-        updatedAt: new Date(),
-      },
-    })
+    let user = await prisma.users.findUnique({ where: { email } })
+    // The seed runs with every upgrade: a password or role changed since then
+    // stays. Only an old public default is replaced, or a lost password on request.
+    const reset = process.env.SEED_RESET_ADMIN === 'true'
+    if (!user || reset || hasPublicPassword(user.passwordHash)) {
+      const { password, generated } = initialAdminPassword()
+      const passwordHash = hashPassword(password)
+      user = await prisma.users.upsert({
+        where: { email },
+        update: { passwordHash, ...(reset && { role: 'admin' }) },
+        // Single-user setup: this user is also the admin (reviews template submissions)
+        create: { id: crypto.randomUUID(), email, name: 'Demo User', passwordHash, role: 'admin', updatedAt: new Date() },
+      })
+      login = generated ? `${email} / ${password} (made up, shown only now)` : `${email}, password from SEED_DEMO_PASSWORD`
+    } else {
+      login = `${email}, password unchanged`
+    }
     await prisma.stacks.update({
       where: { id: stack.id },
-      data: { userId: demoUser.id },
+      data: { userId: user.id },
     })
-    console.log(`👤 Demo user: demo@stapelwerk.dev / ${demoPassword}`)
-  } else {
-    console.log('👤 Demo user skipped (hosted instance: BILLING_ENABLED=true)')
   }
 
   console.log('✅ Database seed completed successfully!')
@@ -1256,6 +1259,7 @@ async function main() {
   console.log('   - Services: 50+ across 7 categories (idempotent upserts)')
   console.log('   - Use-case templates: 6 curated compositions (resolved by slug)')
   console.log('   - Deployment fixtures: target, override, artifact, job, and sample stack')
+  console.log(`👤 Login: ${login}`)
 }
 
 main()

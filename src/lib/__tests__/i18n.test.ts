@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { en, de, makeT, parseLocale } from '@/lib/i18n/messages'
+import { en, de, makeT, parseLocale, formatNumber } from '@/lib/i18n/messages'
 
 describe('i18n core', () => {
   it('German dictionary covers every English key (runtime mirror of the type gate)', () => {
@@ -20,5 +20,18 @@ describe('i18n core', () => {
     expect(parseLocale('en')).toBe('en')
     expect(parseLocale('fr')).toBe('en')
     expect(parseLocale(undefined)).toBe('en')
+  })
+
+  it('formatNumber groups thousands with the app locale, not the runtime language', () => {
+    expect(formatNumber('de', 1500)).toBe('1.500')
+    expect(formatNumber('en', 1500)).toBe('1,500')
+    expect(formatNumber('de', 1234567)).toBe('1.234.567')
+    expect(formatNumber('en', 1234567)).toBe('1,234,567')
+  })
+
+  it('formatNumber leaves numbers below 1000 plain and keeps the sign in front', () => {
+    expect(formatNumber('de', 999)).toBe('999')
+    expect(formatNumber('en', 0)).toBe('0')
+    expect(formatNumber('de', -1500)).toBe('-1.500')
   })
 })

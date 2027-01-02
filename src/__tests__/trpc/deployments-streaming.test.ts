@@ -24,8 +24,9 @@ import { createTestData } from '../helpers/test-data-factory'
 
 const prisma: any = new PrismaClient()
 
+// Deploying is for admins; ownership is checked all the same
 async function createCaller(userId?: string) {
-  const ctx = await createTRPCContext({ userId })
+  const ctx = await createTRPCContext({ user: userId ? { id: userId, role: 'admin' } : undefined })
   return appRouter.createCaller(ctx)
 }
 
@@ -215,6 +216,55 @@ describe('Deployments: direct deploy to this server (deployStack/stopStack)', ()
     const { stack_services } = await caller.stacks.get({ id: stack.id })
     const stored = JSON.parse(stack_services[0].stack_service_configurations.environmentVariables)
     expect(stored).toEqual({ ...(hasConfiguration && { DB_NAME: 'shop' }), DB_PASSWORD: env[0].DB_PASSWORD })
+  })
+
+  it('exports the same compose again and again, with the password a deploy uses', async () => {
+    const stack = await seedStackWithService(caller)
+    const [{ services: service }] = stack.stack_services
+    await prisma.services.update({
+      where: { id: service.id },
+      data: { environmentVariables: JSON.stringify([{ name: 'DB_PASSWORD', required: true, secret: true }]) },
+    })
+    const first = await caller.deployments.exportCompose({ stackId: stack.id })
+    expect(await caller.deployments.exportCompose({ stackId: stack.id })).toBe(first)
+    await caller.deployments.deployStack({ stackId: stack.id })
+
+    const exported = parseYaml(first).services[service.slug]
+    expect(exported.environment.DB_PASSWORD).toMatch(/^[\w-]{32}$/)
+    expect(exported.container_name).toBe(service.slug)
+    expect(parseYaml(runComposeMock.mock.calls[0][0].composeYaml).services[service.slug].environment).toEqual(exported.environment)
+
+    await expect((await createCaller('user-2')).deployments.exportCompose({ stackId: stack.id })).rejects.toThrow(/Access denied/)
+  })
+
+  it('first exports at the same moment agree on the password', async () => {
+    const stack = await seedStackWithService(caller)
+    await prisma.services.update({
+      where: { id: stack.stack_services[0].services.id },
+      data: { environmentVariables: JSON.stringify([{ name: 'DB_PASSWORD', required: true, secret: true }]) },
+    })
+    const exports = await Promise.all(Array.from({ length: 4 }, () => caller.deployments.exportCompose({ stackId: stack.id })))
+    expect(new Set(exports).size).toBe(1)
+    expect(await caller.deployments.exportCompose({ stackId: stack.id })).toBe(exports[0])
+  })
+
+  it('a restart that may not start again does not stop anything', async () => {
+    const stack = await seedStackWithService(caller)
+    await prisma.stack_service_configurations.update({
+      where: { stackServiceId: stack.stack_services[0].id },
+      data: { volumeMounts: JSON.stringify({ '/data': '/etc' }) },
+    })
+    await expect(caller.deployments.deployStack({ stackId: stack.id, restart: true })).rejects.toThrow(/not allowed on this server/)
+    expect(runComposeMock).not.toHaveBeenCalled()
+  })
+
+  it('a restart stops first and starts behind it', async () => {
+    const stack = await seedStackWithService(caller)
+    const job = await caller.deployments.deployStack({ stackId: stack.id, restart: true })
+    expect(job.mode).toBe('apply')
+    await waitForStatus(caller, job.id, 'succeeded')
+    expect(runComposeMock.mock.calls.map(([call]) => call.action)).toEqual(['down', 'up'])
+    expect((await caller.deployments.listJobs({ stackId: stack.id })).jobs.map((j) => j.mode).sort()).toEqual(['apply', 'destroy'])
   })
 
   // Side by side, `up` finds the old containers, reports success, and `down`

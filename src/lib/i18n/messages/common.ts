@@ -39,6 +39,13 @@ export const commonEn = {
   'common.stopped': 'Stopped',
   'common.draft': 'Draft',
   'common.unknown': 'Unknown',
+  'common.notFoundTitle': 'Page not found',
+  'common.notFoundBody': 'The page you’re looking for doesn’t exist or may have moved.',
+  'common.backToHome': 'Back to home',
+  'common.errorTitle': 'Something went wrong',
+  'common.errorBody': 'An unexpected error occurred. You can try again, or return to the homepage.',
+  'common.tryAgain': 'Try again',
+  'common.goHome': 'Go home',
 } as const
 
 export const commonDe: Record<keyof typeof commonEn, string> = {
@@ -73,4 +80,11 @@ export const commonDe: Record<keyof typeof commonEn, string> = {
   'common.stopped': 'Gestoppt',
   'common.draft': 'Entwurf',
   'common.unknown': 'Unbekannt',
+  'common.notFoundTitle': 'Seite nicht gefunden',
+  'common.notFoundBody': 'Die Seite, die du suchst, existiert nicht oder wurde möglicherweise verschoben.',
+  'common.backToHome': 'Zur Startseite',
+  'common.errorTitle': 'Etwas ist schiefgelaufen',
+  'common.errorBody': 'Ein unerwarteter Fehler ist aufgetreten. Du kannst es erneut versuchen oder zur Startseite zurückkehren.',
+  'common.tryAgain': 'Erneut versuchen',
+  'common.goHome': 'Zur Startseite',
 }

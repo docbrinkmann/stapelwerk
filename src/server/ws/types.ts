@@ -146,4 +146,6 @@ export interface ClientState {
   authenticated: boolean;
   subscriptions: Set<string>;
   lastActivity: Date;
+  /** Asked with every heartbeat; unset where connections carry no login (echo mode). */
+  stillSignedIn?: () => Promise<boolean>;
 }

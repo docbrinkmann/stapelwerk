@@ -16,6 +16,7 @@ import type { Socket } from 'net';
 import { decode } from 'next-auth/jwt';
 import { terminalEmitter, sendTerminalOutput, closeTerminalSession } from '../src/server/ws';
 import { stackContainerName, containerBelongsToStack } from '../src/lib/deploy/terminal-containers';
+import { sessionUser } from '../src/lib/session-user';
 
 export type ExecutorMode = 'echo' | 'docker' | 'ssh';
 
@@ -24,10 +25,6 @@ export function executorMode(): ExecutorMode {
   return mode === 'docker' || mode === 'ssh' ? mode : 'echo';
 }
 
-/**
- * Verify the next-auth session JWT from a WS upgrade request's Cookie header.
- * Returns the user id (token.sub / email) or undefined when missing/invalid.
- */
 /**
  * Extract the next-auth session token from a Cookie header, reassembling the
  * chunked form next-auth uses for large sessions
@@ -55,6 +52,10 @@ export function extractSessionToken(cookieHeader: string | undefined): string | 
   return undefined;
 }
 
+/**
+ * Verify the next-auth session JWT from a WS upgrade request's Cookie header.
+ * Returns the user id, or undefined when the session is missing, invalid or over.
+ */
 export async function authenticateUpgrade(cookieHeader: string | undefined): Promise<string | undefined> {
   const raw = extractSessionToken(cookieHeader);
   if (!raw) return undefined;
@@ -62,12 +63,13 @@ export async function authenticateUpgrade(cookieHeader: string | undefined): Pro
   // verifying against '' would accept attacker-forged empty-secret JWTs.
   const secret = process.env.NEXTAUTH_SECRET;
   if (!secret) return undefined;
+  let token: Awaited<ReturnType<typeof decode>>;
   try {
-    const token = await decode({ token: decodeURIComponent(raw), secret });
-    return (token?.sub ?? token?.email ?? undefined) as string | undefined;
+    token = await decode({ token: decodeURIComponent(raw), secret });
   } catch {
     return undefined;
   }
+  return (await sessionUser(await getPrisma(), token))?.id;
 }
 
 // ---------------------------------------------------------------------------
@@ -179,6 +181,8 @@ function createSshSession(sessionId: string): void {
   child.stderr.on('data', (chunk: Buffer) => sendTerminalOutput(sessionId, chunk.toString('utf8')));
   child.on('exit', (code) => closeTerminalSession(sessionId, code ?? 0));
   child.on('error', (err: Error) => fail(sessionId, `ssh failed: ${err.message}`));
+  // Input can arrive while ssh is ending; unheard, that error ends the process for all.
+  child.stdin.on('error', () => closeTerminalSession(sessionId, 1));
 
   realSessions.set(sessionId, {
     write: (data) => { child.stdin.write(data); },

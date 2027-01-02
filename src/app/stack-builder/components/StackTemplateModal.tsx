@@ -11,8 +11,8 @@ import { Search, Plus, Users, Clock, Tag, Layers3, AlertCircle, Loader2 } from '
 import { trpc } from '@/utils/trpc';
 import { useStackServices, useStackBuilderStore } from '@/stores/stack-builder';
 import { useRecommendationAnalytics } from '@/lib/analytics/recommendation-analytics';
-import { useT } from '@/lib/i18n/client';
-import type { Translate } from '@/lib/i18n/messages';
+import { useLocale, useT } from '@/lib/i18n/client';
+import { formatNumber, type Translate } from '@/lib/i18n/messages';
 import type { Service } from '@/types/service';
 
 interface StackTemplateModalProps {
@@ -104,6 +104,7 @@ function difficultyLabel(difficulty: string, t: Translate): string {
 
 export function StackTemplateModal({ isOpen, onClose }: StackTemplateModalProps) {
   const t = useT();
+  const locale = useLocale();
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState<string>('all');
   const [applyingTemplateId, setApplyingTemplateId] = useState<string | null>(null);
@@ -355,7 +356,7 @@ export function StackTemplateModal({ isOpen, onClose }: StackTemplateModalProps)
                     <div className="flex justify-between items-center text-xs text-muted-foreground">
                       <div className="flex items-center gap-1">
                         <Users className="h-3 w-3" />
-                        {t('builder.templateUses', { count: template.usageCount.toLocaleString() })}
+                        {t('builder.templateUses', { count: formatNumber(locale, template.usageCount) })}
                       </div>
                       {template.estimatedSetupTime && (
                         <div className="flex items-center gap-1">

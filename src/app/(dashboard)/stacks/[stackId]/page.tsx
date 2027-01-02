@@ -146,16 +146,6 @@ export default function StackOverviewPage() {
   const busy = deploy.isPending || stop.isPending || deployStatus.tone === 'pending'
   const actionError = deploy.error?.message ?? stop.error?.message ?? null
 
-  // Restart = stop then redeploy on the local host.
-  const runRestart = async () => {
-    try {
-      await stop.mutateAsync({ stackId })
-      await deploy.mutateAsync({ stackId })
-    } catch {
-      // Errors surface via deploy.error / stop.error below.
-    }
-  }
-
   return (
     <div className="space-y-6">
       {/* Header */}
@@ -178,7 +168,7 @@ export default function StackOverviewPage() {
             {stop.isPending ? <Loader2 className="h-4 w-4 mr-2 animate-spin" /> : <Square className="h-4 w-4 mr-2" />}
             {t('ops.stop')}
           </Button>
-          <Button variant="outline" size="sm" onClick={runRestart} disabled={busy}>
+          <Button variant="outline" size="sm" onClick={() => deploy.mutate({ stackId, restart: true })} disabled={busy}>
             <RotateCw className="h-4 w-4 mr-2" />
             {t('ops.restart')}
           </Button>

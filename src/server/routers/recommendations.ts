@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { createTRPCRouter, publicProcedure, protectedProcedure, strictProcedure } from '@/server/trpc'
+import { createTRPCRouter, publicProcedure, protectedProcedure, adminProcedure } from '@/server/trpc'
 import { RecommendationService } from '@/server/services/recommendation-service'
 import { PatternAnalyzer } from '@/server/utils/pattern-analyzer'
 import type { RecommendationCategory, FeedbackAction } from '@/types/recommendations'
@@ -429,9 +429,8 @@ export const recommendationsRouter = createTRPCRouter({
 
   /**
    * Analyze and update community patterns (admin function)
-   * Requires authentication and strict rate limiting
    */
-  analyzePatterns: strictProcedure
+  analyzePatterns: adminProcedure
     .mutation(async ({ ctx }) => {
       const patternAnalyzer = new PatternAnalyzer(ctx.prisma)
       await patternAnalyzer.analyzeStackPatterns()

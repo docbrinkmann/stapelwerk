@@ -10,7 +10,8 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { useToast } from '@/components/ui/use-toast';
 import { useStackBuilder } from '@/stores/stack-builder';
-import { useT } from '@/lib/i18n/client';
+import { useLocale, useT } from '@/lib/i18n/client';
+import { formatNumber } from '@/lib/i18n/messages';
 import { 
   Download,
   Copy,
@@ -75,6 +76,7 @@ const SharedStackViewer: React.FC<SharedStackViewerProps> = ({
   shareId
 }) => {
   const t = useT();
+  const locale = useLocale();
   const router = useRouter();
   const { toast } = useToast();
   const { importFromJSON, services: currentServices } = useStackBuilder();
@@ -257,20 +259,20 @@ variant: 'default'
               <div className="flex items-center gap-6 mt-4 pt-4 border-t">
                 <div className="flex items-center gap-2 text-sm text-muted-foreground">
                   <Eye className="h-4 w-4" />
-                  <span>{t('catalog.viewsCount', { count: sharedStack.stats.views.toLocaleString() })}</span>
+                  <span>{t('catalog.viewsCount', { count: formatNumber(locale, sharedStack.stats.views) })}</span>
                 </div>
                 <div className="flex items-center gap-2 text-sm text-muted-foreground">
                   <Heart className="h-4 w-4" />
-                  <span>{t('catalog.likesCount', { count: sharedStack.stats.likes.toLocaleString() })}</span>
+                  <span>{t('catalog.likesCount', { count: formatNumber(locale, sharedStack.stats.likes) })}</span>
                 </div>
                 <div className="flex items-center gap-2 text-sm text-muted-foreground">
                   <Download className="h-4 w-4" />
-                  <span>{t('catalog.clonesCount', { count: sharedStack.stats.clones.toLocaleString() })}</span>
+                  <span>{t('catalog.clonesCount', { count: formatNumber(locale, sharedStack.stats.clones) })}</span>
                 </div>
                 {sharedStack.allowComments && (
                   <div className="flex items-center gap-2 text-sm text-muted-foreground">
                     <MessageCircle className="h-4 w-4" />
-                    <span>{t('catalog.commentsCount', { count: sharedStack.stats.comments.toLocaleString() })}</span>
+                    <span>{t('catalog.commentsCount', { count: formatNumber(locale, sharedStack.stats.comments) })}</span>
                   </div>
                 )}
               </div>

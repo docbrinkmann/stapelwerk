@@ -3,6 +3,7 @@ import { PrismaClient } from '@prisma/client'
 import { createTRPCContext } from '@/server/trpc'
 import { appRouter } from '@/server/root'
 import { hashPassword, verifyPassword } from '@/lib/password'
+import { SEEDED_ADMIN_EMAIL } from '@/lib/auth-tokens'
 
 const sent: Array<{ to: string; subject: string; text: string }> = []
 vi.mock('@/lib/mail', async (importOriginal) => ({
@@ -80,6 +81,19 @@ describe('auth: password reset', () => {
     const user = await prisma.users.findUnique({ where: { id: 'u2' } })
     expect(verifyPassword('brand-new-password', user.passwordHash)).toBe(true)
   })
+})
+
+// Its address is ours, not the operator's: whoever reads that mailbox would get
+// the link that sets the admin password of somebody else's instance.
+it('the seeded admin gets no mail', async () => {
+  await prisma.users.create({
+    data: { id: 'seed', email: SEEDED_ADMIN_EMAIL, role: 'admin', passwordHash: hashPassword('old-password-1'), emailVerified: new Date(), updatedAt: new Date() },
+  })
+  const caller = await anon()
+  await expect(caller.auth.requestPasswordReset({ email: SEEDED_ADMIN_EMAIL })).resolves.toEqual({ ok: true })
+  await expect(caller.auth.register({ email: SEEDED_ADMIN_EMAIL })).resolves.toEqual({ ok: true })
+  await new Promise((r) => setTimeout(r, 20))
+  expect(sent).toEqual([])
 })
 
 describe('auth: abuse limits', () => {

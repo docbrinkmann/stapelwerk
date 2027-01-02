@@ -13,7 +13,8 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { useToast } from '@/components/ui/use-toast';
 import { useStackBuilder } from '@/stores/stack-builder';
 import { trpc } from '@/utils/trpc';
-import { useT } from '@/lib/i18n/client';
+import { useLocale, useT } from '@/lib/i18n/client';
+import { formatNumber } from '@/lib/i18n/messages';
 import {
   Search,
   Filter,
@@ -119,6 +120,7 @@ const CommunityMarketplace: React.FC<CommunityMarketplaceProps> = ({
   marketplaceStats
 }) => {
   const t = useT();
+  const locale = useLocale();
   const router = useRouter();
   const { toast } = useToast();
   const { importFromJSON, exportAsJSON, services: currentServices } = useStackBuilder();
@@ -316,7 +318,7 @@ variant: 'default'
         <div className="flex items-center justify-between text-xs text-muted-foreground">
           <span className="flex items-center gap-1" title={t('catalog.timesImportedTitle')}>
             <Download className="h-3 w-3" />
-            {t('catalog.importsCount', { count: (stack.stats?.downloads ?? 0).toLocaleString() })}
+            {t('catalog.importsCount', { count: formatNumber(locale, stack.stats?.downloads ?? 0) })}
           </span>
           <div className="flex items-center gap-1">
             <Layers3 className="h-3 w-3" />
@@ -426,19 +428,19 @@ variant: 'default'
             {/* Stats */}
             <div className="grid grid-cols-2 md:grid-cols-4 gap-6 max-w-2xl mx-auto">
               <div className="text-center">
-                <div className="text-2xl font-bold text-foreground">{marketplaceStats.totalStacks.toLocaleString()}</div>
+                <div className="text-2xl font-bold text-foreground">{formatNumber(locale, marketplaceStats.totalStacks)}</div>
                 <div className="text-sm text-muted-foreground">{t('catalog.statCommunityStacks')}</div>
               </div>
               <div className="text-center">
-                <div className="text-2xl font-bold text-foreground">{marketplaceStats.totalDownloads.toLocaleString()}</div>
+                <div className="text-2xl font-bold text-foreground">{formatNumber(locale, marketplaceStats.totalDownloads)}</div>
                 <div className="text-sm text-muted-foreground">{t('catalog.statTotalDownloads')}</div>
               </div>
               <div className="text-center">
-                <div className="text-2xl font-bold text-foreground">{marketplaceStats.activeContributors.toLocaleString()}</div>
+                <div className="text-2xl font-bold text-foreground">{formatNumber(locale, marketplaceStats.activeContributors)}</div>
                 <div className="text-sm text-muted-foreground">{t('catalog.statContributors')}</div>
               </div>
               <div className="text-center">
-                <div className="text-2xl font-bold text-foreground">{marketplaceStats.featuredStacks.toLocaleString()}</div>
+                <div className="text-2xl font-bold text-foreground">{formatNumber(locale, marketplaceStats.featuredStacks)}</div>
                 <div className="text-sm text-muted-foreground">{t('catalog.featuredStacks')}</div>
               </div>
             </div>

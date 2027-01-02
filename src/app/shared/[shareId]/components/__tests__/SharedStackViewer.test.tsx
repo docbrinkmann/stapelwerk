@@ -1,6 +1,7 @@
 import { describe, it, expect, vi } from 'vitest'
 import { render, screen } from '@testing-library/react'
 import SharedStackViewer from '../SharedStackViewer'
+import { I18nProvider } from '@/lib/i18n/client'
 
 vi.mock('next/navigation', () => ({ useRouter: () => ({ push: vi.fn() }) }))
 vi.mock('@/components/ui/use-toast', () => ({ useToast: () => ({ toast: vi.fn() }) }))
@@ -34,5 +35,23 @@ describe('SharedStackViewer — thin/draft data', () => {
       render(<SharedStackViewer sharedStack={sharedStack} relatedStacks={relatedStacks} shareId="s1" />),
     ).not.toThrow()
     expect(screen.getAllByText('Draft Stack').length).toBeGreaterThan(0)
+  })
+
+  it('groups the stat counters with the app language, not the browser language', () => {
+    const stack: any = {
+      ...sharedStack,
+      stats: { views: 1500, likes: 2, clones: 1234567, comments: 0 },
+    }
+
+    render(
+      <I18nProvider initialLocale="de">
+        <SharedStackViewer sharedStack={stack} relatedStacks={[]} shareId="s1" />
+      </I18nProvider>,
+    )
+
+    expect(screen.getByText('1.500 Aufrufe')).toBeInTheDocument()
+    expect(screen.getByText('1.234.567 Klone')).toBeInTheDocument()
+    expect(screen.queryByText('1,500 views')).toBeNull()
+    expect(screen.queryByText('1,234,567 clones')).toBeNull()
   })
 })

@@ -137,6 +137,8 @@ export function csrfProtection(req: NextRequest): NextResponse | null {
  */
 export function securityHeaders(): Record<string, string> {
   const env = validateEnv()
+  // Live logs and terminal. Same setting and default as the pages that connect.
+  const websocket = /^wss?:\/\/[^\s/;,]+/.exec(process.env.NEXT_PUBLIC_WS_URL ?? 'ws://localhost:3001')?.[0]
 
   return {
     // Prevent XSS attacks
@@ -154,7 +156,7 @@ export function securityHeaders(): Record<string, string> {
       "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
       "font-src 'self' https://fonts.gstatic.com",
       "img-src 'self' data: https: blob:",
-      "connect-src 'self' https://api.vercel.com https://vitals.vercel-insights.com" + (env.NODE_ENV === 'development' ? " ws: http:" : ""),
+      "connect-src 'self' https://api.vercel.com https://vitals.vercel-insights.com" + (websocket ? ` ${websocket}` : "") + (env.NODE_ENV === 'development' ? " ws: http:" : ""),
     ].join('; '),
 
     // Referrer policy

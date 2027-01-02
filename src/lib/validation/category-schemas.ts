@@ -51,7 +51,7 @@ export const CategoryGetBySlugSchema = z.object({
 
 // Schema for listing categories with pagination, searching, and filtering
 export const CategoryListSchema = PaginationSchema.extend({
-  search: z.string().optional(),
+  search: z.string().max(255).optional(),
   withServiceCount: z.boolean().default(true)
 })
 

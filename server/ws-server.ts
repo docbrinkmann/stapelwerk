@@ -10,7 +10,6 @@
  */
 
 import { createServer, type IncomingMessage, type ServerResponse } from 'http';
-import { parse } from 'url';
 import { createWSServer, handleUpgrade, shutdownWSServer } from '../src/server/ws';
 import { attachTerminalExecutor, authenticateUpgrade, executorMode } from './terminal-executor';
 import { runCompose } from '../src/lib/deploy/compose-executor';
@@ -106,7 +105,8 @@ const WS_HOST = process.env.WS_HOST ?? '0.0.0.0';
 
 // Create HTTP server for WebSocket upgrades
 const server = createServer((req, res) => {
-  const { pathname } = parse(req.url ?? '', true);
+  // Split by hand: URL parsers throw on some addresses, and this runs before any login.
+  const [pathname] = (req.url ?? '').split('?');
   
   // Health check endpoint
   if (pathname === '/health') {
@@ -142,8 +142,11 @@ const wss = createWSServer();
 
 // Handle WebSocket upgrade requests
 server.on('upgrade', (request, socket, head) => {
+  // Until ws takes the socket over, an error nobody listens to would end the process.
+  socket.on('error', () => socket.destroy());
+
   void (async () => {
-    const { pathname, query } = parse(request.url ?? '', true);
+    const [pathname, query] = (request.url ?? '').split('?');
 
     // Only handle /ws path
     if (pathname !== '/ws') {
@@ -157,6 +160,7 @@ server.on('upgrade', (request, socket, head) => {
       const userId = await authenticateUpgrade(request.headers.cookie);
       if (!userId) {
         wss.handleUpgrade(request, socket, head, (ws) => {
+          ws.on('error', () => undefined); // an invalid frame while closing
           ws.send(JSON.stringify({
             type: 'error',
             payload: { code: 'UNAUTHORIZED', message: 'Valid next-auth session required' },
@@ -166,12 +170,13 @@ server.on('upgrade', (request, socket, head) => {
         });
         return;
       }
-      handleUpgrade(wss, request, socket, head, userId);
+      handleUpgrade(wss, request, socket, head, userId,
+        async () => (await authenticateUpgrade(request.headers.cookie)) === userId);
       return;
     }
 
     // Extract user ID from query or headers
-    const userId = (query.userId as string) ??
+    const userId = new URLSearchParams(query).get('userId') ??
                    (request.headers['x-user-id'] as string) ??
                    extractUserFromAuth(request.headers.authorization);
 
@@ -182,7 +187,10 @@ server.on('upgrade', (request, socket, head) => {
     }
 
     handleUpgrade(wss, request, socket, head, userId);
-  })();
+  })().catch((error) => {
+    console.error('[WS] Upgrade failed:', error);
+    socket.destroy();
+  });
 });
 
 /**

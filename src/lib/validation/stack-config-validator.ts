@@ -249,6 +249,17 @@ export class StackServiceConfigValidator {
         })
       }
 
+      // compose splits a mount at ":", and ".." leaves the folder that is named
+      for (const path of [containerPath, hostPath]) {
+        if (/[:\x00-\x1f]/.test(path) || path.split('/').includes('..')) {
+          errors.push({
+            field: `volumeMounts.${containerPath}`,
+            message: `Path must not contain ":" or "..": ${path}`,
+            severity: 'error'
+          })
+        }
+      }
+
       // Check for host path conflicts
       if (usedHostPaths.has(hostPath)) {
         errors.push({

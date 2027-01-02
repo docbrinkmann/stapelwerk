@@ -136,16 +136,29 @@ function safeParseJSON<T = any>(val: string | null | undefined, fallback: T): T 
 
 type PrismaLike = Context['prisma']
 
+type AssembleOptions = { blockSensitiveBindMounts?: boolean; keepContainerNames?: boolean }
+
+// One at a time per stack: first requests at the same moment would each make up a
+// password, and all but the last hand out a file the database never learns about.
+// ponytail: per process, several app instances need a lock in the database
+const assembling = new Map<string, Promise<unknown>>()
+
 /**
  * Load a stack from the DB and render its deployable compose YAML (container_name
- * stripped for project isolation). Passwords the generator makes up are stored in
- * the stack, so every later compose repeats them. Throws if the stack has no services.
+ * stripped for project isolation, unless it is for the owner's own machine).
+ * Passwords the generator makes up are stored in the stack, so every later compose
+ * repeats them. Throws if the stack has no services.
  */
-export async function assembleStackCompose(
-  prisma: PrismaLike,
-  stackId: string,
-  opts?: { blockSensitiveBindMounts?: boolean },
-): Promise<string> {
+export function assembleStackCompose(prisma: PrismaLike, stackId: string, opts?: AssembleOptions): Promise<string> {
+  const run = (assembling.get(stackId) ?? Promise.resolve()).then(() => assemble(prisma, stackId, opts))
+  const settled = run.catch(() => undefined).then(() => {
+    if (assembling.get(stackId) === settled) assembling.delete(stackId)
+  })
+  assembling.set(stackId, settled)
+  return run
+}
+
+async function assemble(prisma: PrismaLike, stackId: string, opts?: AssembleOptions): Promise<string> {
   const stack = await prisma.stacks.findUnique({
     where: { id: stackId },
     include: {
@@ -186,8 +199,6 @@ export async function assembleStackCompose(
 
   // A database takes its password only when it creates its volume: a new one on
   // the next deploy would lock everyone out of the existing data.
-  // ponytail: two first deploys at the same moment store the later password;
-  // compare against the old value on write if that ever happens.
   for (const row of stack.stack_services) {
     const prefix = `${row.services.slug}.`
     const generated = Object.entries(secrets)
@@ -205,7 +216,7 @@ export async function assembleStackCompose(
     })
   }
 
-  return stripContainerNames(yaml)
+  return opts?.keepContainerNames ? yaml : stripContainerNames(yaml)
 }
 
 /**
@@ -367,6 +378,37 @@ function startComposeJob(...[prisma, jobId, args]: Parameters<typeof runComposeJ
   )
 }
 
+/** Record a compose run of a stack and start it behind the ones already queued; the UI polls the job. */
+async function queueComposeRun(
+  prisma: PrismaLike,
+  run: {
+    stackId: string
+    userId: string
+    target: Awaited<ReturnType<typeof resolveDeployTarget>>
+    composeYaml: string
+    action: ComposeAction
+    message: string
+  },
+) {
+  const project = sanitizeProjectName(run.stackId)
+  const now = new Date()
+  const job = await prisma.deployment_jobs.create({
+    data: {
+      id: crypto.randomUUID(),
+      mode: run.action === 'up' ? 'apply' : 'destroy',
+      status: 'running',
+      logs: JSON.stringify([{ t: now.getTime(), msg: `${run.message} (project ${project})` }]),
+      stackId: run.stackId,
+      targetId: run.target.targetId,
+      createdBy: run.userId,
+      updatedAt: now,
+    },
+  })
+  // Fire-and-forget: the DB is the source of truth
+  startComposeJob(prisma, job.id, { project, composeYaml: run.composeYaml, action: run.action, remote: run.target.remote })
+  return job
+}
+
 /** Owner-only gate for side-effecting deploy actions. */
 async function requireStackOwner(prisma: PrismaLike, stackId: string, userId: string): Promise<{ name: string }> {
   const stack = await prisma.stacks.findUnique({ where: { id: stackId }, select: { userId: true, name: true } })
@@ -419,17 +461,17 @@ async function resolveDeployTarget(
 }
 
 /**
- * Gate G — on the hosted instance (billing on) direct deploy is admin-only:
- * neither this server's Docker socket nor our deploy key on a stranger's host.
- * Everyone else gets the key-sovereign path (Export → deploy.sh on their own
- * machine). Self-host (billing off) is unaffected.
+ * Gate G — direct deploy is for admins: neither this server's Docker socket nor our
+ * deploy key on a stranger's host. Everyone else gets the key-sovereign path
+ * (Export → deploy.sh on their own machine). The role decides, not whether sign-up
+ * is open: accounts stay when it closes.
  */
-function assertHostedDirectDeploy(user: unknown): void {
-  if (isBillingEnabled() && (user as { role?: string } | undefined)?.role !== 'admin') {
+function assertDirectDeploy(user: unknown): void {
+  if ((user as { role?: string } | undefined)?.role !== 'admin') {
     throw new TRPCError({
       code: 'FORBIDDEN',
       message:
-        'Direct deploy is not available on the hosted instance. Use Export → deploy.sh (runs on your machine over your own SSH), or self-host Stapelwerk.',
+        'Only an admin can deploy directly on this instance. Use Export → deploy.sh (runs on your machine over your own SSH), or self-host Stapelwerk.',
     })
   }
 }
@@ -440,7 +482,7 @@ export const deploymentsRouter = createTRPCRouter({
     .input(TargetSchema)
     .mutation(async ({ ctx, input }) => {
       const location = input.location ?? 'local'
-      assertHostedDirectDeploy(ctx.user)
+      assertDirectDeploy(ctx.user)
       // Plan gate: remote targets are the priced axis (free 0, pro 2, fleet 10).
       if (location === 'remote') {
         // Liability gate: registering a remote target hands Stapelwerk an SSH
@@ -812,6 +854,15 @@ export const deploymentsRouter = createTRPCRouter({
       }
     }),
 
+  // The owner's docker-compose.yml. A mutation: passwords it makes up are stored,
+  // so the next export and every deploy repeat them.
+  exportCompose: protectedProcedure
+    .input(z.object({ stackId: z.string().min(1).max(64) }))
+    .mutation(async ({ ctx, input }) => {
+      await requireStackOwner(ctx.prisma, input.stackId, ctx.userId)
+      return assembleStackCompose(ctx.prisma, input.stackId, { keepContainerNames: true })
+    }),
+
   // Deploy the stack's compose to a Docker host (detached; the UI polls
   // getJobStatus/getJobLogTail for live logs). Default target is "this server"
   // (mounted socket); an optional remote `targetId` deploys over SSH (key auth).
@@ -819,10 +870,11 @@ export const deploymentsRouter = createTRPCRouter({
     .input(z.object({
       stackId: z.string().regex(UUID_REGEX),
       targetId: z.string().regex(UUID_REGEX).optional(),
+      restart: z.boolean().optional(), // stop it first, once the start is known to be allowed
     }))
     .mutation(async ({ ctx, input }) => {
       // Before anything else: without a targetId this is "this server" (our socket).
-      assertHostedDirectDeploy(ctx.user)
+      assertDirectDeploy(ctx.user)
       const { name } = await requireStackOwner(ctx.prisma, input.stackId, ctx.userId)
       // Plan gate: direct deploy is a Pro capability (self-host ⇒ allowed).
       assertDeployCapability(await effectivePlan(ctx.prisma, ctx.userId!))
@@ -844,23 +896,10 @@ export const deploymentsRouter = createTRPCRouter({
           message: `Deploy blocked — the VPN kill-switch would leak. ${structural.summary} Route the download client through your VPN (network_mode: service:gluetun) before deploying.`,
         })
       }
-      const project = sanitizeProjectName(input.stackId)
-      const now = new Date()
-      const job = await ctx.prisma.deployment_jobs.create({
-        data: {
-          id: crypto.randomUUID(),
-          mode: 'apply',
-          status: 'running',
-          logs: JSON.stringify([{ t: now.getTime(), msg: `Deploying "${name}" to ${target.label} (project ${project})` }]),
-          stackId: input.stackId,
-          targetId: target.targetId,
-          createdBy: ctx.userId,
-          updatedAt: now,
-        },
-      })
-      // Fire-and-forget: DB is the source of truth, UI polls the job.
-      startComposeJob(ctx.prisma, job.id, { project, composeYaml, action: 'up', remote: target.remote })
-      return job
+      const run = { stackId: input.stackId, userId: ctx.userId, target, composeYaml }
+      // Everything that can refuse the start is behind us, so stopping is safe now
+      if (input.restart) await queueComposeRun(ctx.prisma, { ...run, action: 'down', message: `Restarting "${name}" on ${target.label}` })
+      return queueComposeRun(ctx.prisma, { ...run, action: 'up', message: `Deploying "${name}" to ${target.label}` })
     }),
 
   // Tear the stack's deployment down (docker compose -p bms-<id> down) on the
@@ -871,25 +910,15 @@ export const deploymentsRouter = createTRPCRouter({
       targetId: z.string().regex(UUID_REGEX).optional(),
     }))
     .mutation(async ({ ctx, input }) => {
-      assertHostedDirectDeploy(ctx.user)
+      // On self-host the owner may always stop: whoever deployed before it took an
+      // admin could not end it otherwise, and nobody else can.
+      if (isBillingEnabled()) assertDirectDeploy(ctx.user)
       await requireStackOwner(ctx.prisma, input.stackId, ctx.userId)
       const target = await resolveDeployTarget(ctx.prisma, input.targetId, ctx.userId)
       const composeYaml = await assembleStackCompose(ctx.prisma, input.stackId)
-      const project = sanitizeProjectName(input.stackId)
-      const now = new Date()
-      const job = await ctx.prisma.deployment_jobs.create({
-        data: {
-          id: crypto.randomUUID(),
-          mode: 'destroy',
-          status: 'running',
-          logs: JSON.stringify([{ t: now.getTime(), msg: `Stopping deployment on ${target.label} (project ${project})` }]),
-          stackId: input.stackId,
-          targetId: target.targetId,
-          createdBy: ctx.userId,
-          updatedAt: now,
-        },
+      return queueComposeRun(ctx.prisma, {
+        stackId: input.stackId, userId: ctx.userId, target, composeYaml,
+        action: 'down', message: `Stopping deployment on ${target.label}`,
       })
-      startComposeJob(ctx.prisma, job.id, { project, composeYaml, action: 'down', remote: target.remote })
-      return job
     }),
 })

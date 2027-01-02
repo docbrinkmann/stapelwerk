@@ -6,6 +6,12 @@ import { createHash, randomBytes, randomUUID } from 'crypto'
  */
 export type AuthTokenType = 'verify_email' | 'reset_password'
 
+/**
+ * Login of the first admin of a self-hosted instance (prisma/seed.ts). Nobody there
+ * owns this mailbox, so it must never get a link.
+ */
+export const SEEDED_ADMIN_EMAIL = 'demo@stapelwerk.dev'
+
 export const TOKEN_TTL_MS: Record<AuthTokenType, number> = {
   verify_email: 24 * 60 * 60 * 1000,
   reset_password: 60 * 60 * 1000,

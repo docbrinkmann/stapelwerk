@@ -8,7 +8,7 @@ import { Switch } from '@/components/ui/switch'
 import { Loader2, Save } from 'lucide-react'
 import { useT } from '@/lib/i18n/client'
 import { trpc } from '@/trpc/react-client'
-import { stackConfigToApiShape } from '@/lib/stack-persistence'
+import { stackConfigToApiShape, withSecrets } from '@/lib/stack-persistence'
 import { useStackBuilderStore } from '@/stores/stack-builder'
 import type { StackService } from '@/types/stack'
 
@@ -57,11 +57,12 @@ const createStackMutation = trpc.stacks.create.useMutation({
     setIsSaving(true)
 
     try {
-      await createStackMutation.mutateAsync({
+      const saved = await createStackMutation.mutateAsync({
         name,
         description: description.trim(),
         isPublic,
-        services: stackServices.map((service, index) => ({
+        // With the passwords an export already carries, a later deploy repeats them
+        services: withSecrets(stackServices, useStackBuilderStore.getState().secrets).map((service, index) => ({
           serviceId: service.serviceId ?? service.service?.id,
           // Store orders are 0-based; the API schema requires a positive order
           order: index + 1,
@@ -69,8 +70,10 @@ const createStackMutation = trpc.stacks.create.useMutation({
           configuration: stackConfigToApiShape(service.configuration),
         })),
       })
-      // Name the builder draft too, so the "Stack name is required" check clears.
+      // Name the builder draft too, so the "Stack name is required" check clears,
+      // and keep its database id: sharing or submitting next reuses this stack.
       updateName(name)
+      useStackBuilderStore.setState({ id: saved.id })
     } catch (error) {
       console.error('Error saving stack:', error)
     } finally {

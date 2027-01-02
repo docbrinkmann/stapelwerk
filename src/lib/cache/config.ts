@@ -109,17 +109,9 @@ export function generateListCacheKey(
   filters: Record<string, any> = {},
   pagination: { limit?: number; cursor?: string | number } = {}
 ): string {
-  // Create a consistent hash of filters and pagination for cache key
-  const filterHash = Object.keys(filters)
-    .sort()
-    .map(key => `${key}=${filters[key]}`)
-    .join('&')
-  
-  const paginationStr = pagination.cursor 
-    ? `limit=${pagination.limit || 20}&cursor=${pagination.cursor}`
-    : `limit=${pagination.limit || 20}`
-  
-  const queryString = [filterHash, paginationStr].filter(Boolean).join('&')
-  
-  return generateCacheKey(resource, 'list', queryString)
+  // JSON keeps an absent filter, the text "undefined" and a list apart. Filters
+  // come from anonymous visitors, two requests must never share a key by accident.
+  const query = JSON.stringify([Object.entries(filters).sort(), pagination.limit || 20, pagination.cursor || null])
+
+  return generateCacheKey(resource, 'list', query)
 }

@@ -16,7 +16,7 @@ export const deployEn = {
   'deploy.secrets.modalHint':
     'These are inlined in the compose and mirrored in the downloadable .env. Store them somewhere safe — you’ll need them to access your services.',
   'deploy.secrets.previewHint':
-    'These are generated fresh for the preview and are already inlined in the compose above. Store them somewhere safe.',
+    'These are already in the compose and stay the same while you work on this stack, also after a reload. Store them somewhere safe.',
   'deploy.secrets.copyEnv': 'Copy .env',
   'deploy.secrets.copyValue': 'Copy value',
   'deploy.secrets.copyAll': 'Copy all',
@@ -166,7 +166,7 @@ export const deployDe: Record<keyof typeof deployEn, string> = {
   'deploy.secrets.modalHint':
     'Sie sind bereits im Compose enthalten und in der herunterladbaren .env gespiegelt. Bewahre sie sicher auf — du brauchst sie für den Zugriff auf deine Services.',
   'deploy.secrets.previewHint':
-    'Sie werden frisch für die Vorschau generiert und sind bereits im Compose oben enthalten. Bewahre sie sicher auf.',
+    'Sie stehen bereits im Compose und bleiben gleich, solange du an diesem Stack arbeitest, auch nach dem Neuladen. Bewahre sie sicher auf.',
   'deploy.secrets.copyEnv': '.env kopieren',
   'deploy.secrets.copyValue': 'Wert kopieren',
   'deploy.secrets.copyAll': 'Alle kopieren',

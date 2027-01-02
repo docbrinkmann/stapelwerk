@@ -26,7 +26,7 @@ vi.mock('child_process', async (importOriginal) => {
     return {
       stdout: { on() {} },
       stderr: { on() {} },
-      stdin: { write() {} },
+      stdin: { write() {}, on() {} },
       on() {},
       kill() {},
     }
@@ -36,8 +36,9 @@ vi.mock('child_process', async (importOriginal) => {
 
 vi.mock('next-auth/jwt', async (importOriginal) => {
   const actual = await importOriginal<typeof import('next-auth/jwt')>()
-  const decode = async function decode({ token, secret }: { token?: string | null; secret: string }): Promise<{ sub: string } | null> {
-    if (token === 'valid-token' && secret === 'test-secret') return { sub: 'user-1' }
+  const { passwordStamp } = await import('@/lib/session-user')
+  const decode = async function decode({ token, secret }: { token?: string | null; secret: string }): Promise<Record<string, string> | null> {
+    if (token === 'valid-token' && secret === 'test-secret') return { userId: 'user-1', stamp: passwordStamp('hash-1') }
     // Mirrors real next-auth behavior: a token crafted against the empty
     // secret decodes "successfully" when verified with secret ''.
     if (token === 'empty-secret-token' && secret === '') return { sub: 'forged-user' }
@@ -84,6 +85,9 @@ afterEach(() => {
 describe('terminal executor', () => {
   it('authenticateUpgrade accepts a valid next-auth JWT and rejects invalid/missing tokens', async () => {
     process.env.NEXTAUTH_SECRET = 'test-secret'
+    const { PrismaClient } = await import('@prisma/client')
+    const prisma: any = new PrismaClient()
+    await prisma.users.create({ data: { id: 'user-1', email: 'user-1@example.com', passwordHash: 'hash-1', updatedAt: new Date() } })
 
     await expect(authenticateUpgrade('other=1; next-auth.session-token=valid-token')).resolves.toBe('user-1')
     await expect(authenticateUpgrade('next-auth.session-token=garbage')).resolves.toBeUndefined()

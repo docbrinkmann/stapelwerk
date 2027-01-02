@@ -36,6 +36,9 @@ const DialogCloseContext = React.createContext<() => void>(() => {});
  */
 export const Dialog: React.FC<DialogProps> = ({ open = false, onOpenChange, children }) => {
   const close = React.useCallback(() => onOpenChange?.(false), [onOpenChange]);
+  // Tabs switch on mouse down: the card shrinks under the pointer and the click
+  // is reported on the backdrop. Only a press that starts there may close.
+  const pressedInside = React.useRef(false);
 
   // Escape closes the dialog. Hooks run unconditionally — the early return
   // below stays after them.
@@ -53,7 +56,8 @@ export const Dialog: React.FC<DialogProps> = ({ open = false, onOpenChange, chil
   const overlay = (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-black/50 p-4"
-      onClick={close}
+      onMouseDown={(e) => { pressedInside.current = e.target !== e.currentTarget; }}
+      onClick={() => { if (!pressedInside.current) close(); }}
       role="presentation"
     >
       <DialogCloseContext.Provider value={close}>{children}</DialogCloseContext.Provider>

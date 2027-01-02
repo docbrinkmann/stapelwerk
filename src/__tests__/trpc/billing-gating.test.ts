@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { PrismaClient } from '@prisma/client'
 import { createTRPCContext } from '@/server/trpc'
 import { appRouter } from '@/server/root'
@@ -74,7 +74,7 @@ describe('billing gate: stacks.create', () => {
   })
 })
 
-describe('Gate G: hosted direct deploy is admin-only', () => {
+describe('Gate G: direct deploy is for admins', () => {
   const future = new Date(Date.now() + 30 * 24 * 3600 * 1000)
   const remote = {
     name: 'Box', type: 'docker' as const, provider: 'docker',
@@ -110,11 +110,26 @@ describe('Gate G: hosted direct deploy is admin-only', () => {
     expect(target).toBeTruthy()
   })
 
-  it('self-host (billing off): a regular user registers a remote target', async () => {
+  // Mail opens sign-up, so an account may belong to anybody, also after the mail
+  // settings are gone again. None of them may start containers on the host.
+  it.each(['mail.example.com', ''])('self-host, SMTP_HOST=%j: only the admin deploys', async (host) => {
     delete process.env.BILLING_ENABLED
-    await prisma.users.create({ data: { id: 'g3', email: 'g3@x.co', updatedAt: new Date() } })
-    const caller = await createCaller('g3')
-    const target = await caller.deployments.createTarget(remote)
-    expect(target).toBeTruthy()
+    vi.stubEnv('SMTP_HOST', host)
+    const stranger = await createCaller('g4')
+    await expect(stranger.deployments.createTarget(remote)).rejects.toMatchObject({ code: 'FORBIDDEN' })
+    await expect(
+      stranger.deployments.deployStack({ stackId: crypto.randomUUID() }),
+    ).rejects.toMatchObject({ code: 'FORBIDDEN' })
+    await expect((await asAdmin('g5')).deployments.createTarget(remote)).resolves.toBeTruthy()
+    vi.unstubAllEnvs()
+  })
+
+  // Whoever deployed before this rule could otherwise never stop it again
+  it('the owner can stop on self-host, hosted only an admin', async () => {
+    delete process.env.BILLING_ENABLED
+    const owner = await createCaller('g6')
+    await expect(owner.deployments.stopStack({ stackId: crypto.randomUUID() })).rejects.toMatchObject({ code: 'NOT_FOUND' })
+    process.env.BILLING_ENABLED = 'true'
+    await expect(owner.deployments.stopStack({ stackId: crypto.randomUUID() })).rejects.toMatchObject({ code: 'FORBIDDEN' })
   })
 })

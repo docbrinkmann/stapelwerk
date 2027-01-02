@@ -270,6 +270,21 @@ describe('Stack Builder Store', () => {
       expect(result.current.isDirty).toBe(false);
     });
 
+    // `id` points at the database copy of exactly this stack. Sharing and
+    // submitting use it, so nothing else may be sent under that id.
+    it.each([
+      ['clear', () => useStackBuilderStore.getState().clearStack()],
+      ['load', () => useStackBuilderStore.getState().loadStack({ id: 'local', name: 'B', services: [mockStackService] })],
+      ['import', () => useStackBuilderStore.getState().importFromJSON(JSON.stringify({ name: 'B', services: [] }))],
+      ['add', () => useStackBuilderStore.getState().addService({ ...mockService, id: 2 })],
+      ['remove', () => useStackBuilderStore.getState().removeService(1)],
+      ['configure', () => useStackBuilderStore.getState().updateServiceConfiguration(1, mockStackService.configuration)],
+    ])('should drop the database id on %s', (_action, change) => {
+      useStackBuilderStore.setState({ id: 'db-a', services: [mockStackService] });
+      change();
+      expect(useStackBuilderStore.getState().id).toBeUndefined();
+    });
+
     it('should export stack data', () => {
       const { result } = renderHook(() => useStackBuilderStore());
       

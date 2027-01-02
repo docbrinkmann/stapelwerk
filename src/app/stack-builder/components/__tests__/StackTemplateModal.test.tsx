@@ -3,6 +3,7 @@ import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { vi, describe, it, expect, beforeEach } from 'vitest';
 import { StackTemplateModal } from '../StackTemplateModal';
+import { I18nProvider } from '@/lib/i18n/client';
 
 // Deterministic tRPC + store state. vi.hoisted so the hoisted vi.mock factories
 // can reference it. Templates use the real `use_case_templates` payload shape
@@ -39,7 +40,7 @@ const harness = vi.hoisted(() => ({
           },
         },
       },
-      usageCount: 42,
+      usageCount: 1500,
     },
     {
       id: 'tpl-web-dev',
@@ -281,8 +282,19 @@ describe('StackTemplateModal', () => {
       expect(
         screen.getByText('A complete self-hosted media stack with Jellyfin, Sonarr and Radarr')
       ).toBeInTheDocument();
-      expect(screen.getByText('42 uses')).toBeInTheDocument();
+      expect(screen.getByText('1,500 uses')).toBeInTheDocument();
       expect(screen.getByText('45 minutes')).toBeInTheDocument();
+    });
+
+    it('groups the usage count with the app language, not the browser language', () => {
+      render(
+        <I18nProvider initialLocale="de">
+          <StackTemplateModal {...defaultProps} />
+        </I18nProvider>,
+      );
+
+      expect(screen.getByText('1.500-mal verwendet')).toBeInTheDocument();
+      expect(screen.queryByText('1,500 uses')).not.toBeInTheDocument();
     });
 
     it('displays member service badges (first four, then +N more)', () => {

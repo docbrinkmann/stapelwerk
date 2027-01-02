@@ -58,6 +58,17 @@ describe('Dialog', () => {
     expect(onOpenChange).toHaveBeenCalledWith(false)
   })
 
+  // Tabs switch on mouse down: the card shrinks under the pointer, and the
+  // browser then reports the click on the backdrop.
+  it('stays open when the press started inside the card', () => {
+    const onOpenChange = vi.fn()
+    renderDialog(onOpenChange)
+    const card = screen.getByRole('dialog')
+    fireEvent.mouseDown(card)
+    fireEvent.click(card.parentElement as HTMLElement)
+    expect(onOpenChange).not.toHaveBeenCalled()
+  })
+
   it('does NOT close when content inside the card is clicked', () => {
     const onOpenChange = vi.fn()
     renderDialog(onOpenChange)

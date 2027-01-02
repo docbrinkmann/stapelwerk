@@ -5,6 +5,7 @@
 
 import { WebSocket, WebSocketServer } from 'ws';
 import type { IncomingMessage } from 'http';
+import { z } from 'zod';
 import type { 
   WSMessage, 
   SubscribePayload, 
@@ -45,6 +46,32 @@ import {
 
 import { isBillingEnabled } from '@/lib/plans';
 import { effectivePlan } from '@/lib/billing/enforcement';
+
+// Everything a client may send, as one flat payload: each handler reads what it
+// needs. Terminal data and sizes end up in the docker stream and its URL, where a
+// wrong type throws outside every handler and would end the process for all.
+const text = z.string().max(256);
+const size = z.number().int().min(1).max(1000);
+const ClientMessage = z.object({
+  type: text,
+  requestId: text.optional(),
+  payload: z
+    .object({
+      channel: text,
+      action: text,
+      stackId: text,
+      deploymentId: text,
+      sessionId: text,
+      containerId: text,
+      serviceSlug: text,
+      command: text,
+      data: z.string(),
+      cols: size,
+      rows: size,
+    })
+    .partial()
+    .default({}),
+});
 
 // Client state management
 const clients = new Map<WebSocket, ClientState>();
@@ -97,6 +124,7 @@ export function createWSServer(options?: { port?: number }): WebSocketServer {
   const wss = new WebSocketServer({ 
     noServer: true,
     clientTracking: true,
+    maxPayload: 1024 * 1024, // the default is 100 MiB per message
   });
 
   wss.on('connection', handleConnection);
@@ -121,7 +149,8 @@ export function handleUpgrade(
   request: IncomingMessage,
   socket: unknown,
   head: Buffer,
-  userId?: string
+  userId?: string,
+  stillSignedIn?: () => Promise<boolean>
 ): void {
   // Verify authentication
   if (!userId) {
@@ -137,6 +166,7 @@ export function handleUpgrade(
       authenticated: true,
       subscriptions: new Set(),
       lastActivity: new Date(),
+      stillSignedIn,
     };
     clients.set(ws, state);
     
@@ -150,7 +180,14 @@ export function handleUpgrade(
 function handleConnection(ws: WebSocket, _request: IncomingMessage): void {
   console.log('[WS] Client connected');
 
-  ws.on('message', (data) => handleMessage(ws, data));
+  ws.on('message', (data) => {
+    try {
+      handleMessage(ws, data);
+    } catch (error) {
+      console.error('[WS] Error handling message:', error);
+      sendError(ws, 'INTERNAL_ERROR', 'Message could not be handled');
+    }
+  });
   ws.on('close', () => handleDisconnect(ws));
   ws.on('error', (error) => {
     console.error('[WS] Client error:', error);
@@ -186,14 +223,21 @@ function handleMessage(ws: WebSocket, data: unknown): void {
 
   state.lastActivity = new Date();
 
-  let message: WSMessage;
+  let json: unknown;
   try {
     const dataStr = typeof data === 'string' ? data : Buffer.isBuffer(data) ? data.toString() : String(data);
-    message = JSON.parse(dataStr);
+    json = JSON.parse(dataStr);
   } catch {
     sendError(ws, 'INVALID_JSON', 'Invalid JSON message');
     return;
   }
+
+  const parsed = ClientMessage.safeParse(json);
+  if (!parsed.success) {
+    sendError(ws, 'INVALID_MESSAGE', 'Message has an unknown shape');
+    return;
+  }
+  const message = parsed.data as WSMessage;
 
   // Route message to appropriate handler
   switch (message.type) {
@@ -346,7 +390,7 @@ async function handleTerminalMessage(
       break;
 
     case 'input':
-      handleInput(ws, termPayload as unknown as TerminalInputPayload);
+      handleInput(ws, { data: '', ...termPayload } as unknown as TerminalInputPayload);
       break;
 
     case 'resize':
@@ -397,6 +441,11 @@ function startHeartbeat(wss: WebSocketServer): void {
         ws.terminate();
         continue;
       }
+
+      // A login can end while its connection stays open (new password, account gone).
+      void state?.stillSignedIn?.().then((ok) => {
+        if (!ok) ws.terminate();
+      }).catch((error) => console.error('[WS] Session check failed:', error));
 
       // Send ping
       if (ws.readyState === WebSocket.OPEN) {

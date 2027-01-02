@@ -30,6 +30,37 @@ describe('findDangerousBindMount', () => {
   it('does not confuse a sibling prefix (/etcetera) with /etc', () => {
     expect(findDangerousBindMount([{ hostPath: '/etcetera/data', containerPath: '/x' }])).toBeNull()
   })
+
+  // Docker and compose read these differently from how they are written.
+  it.each([
+    '/opt/../etc', '/opt/./../var/run/docker.sock', '/srv/..', '//etc', '/opt//..//root',
+    '../../etc', '..', 'data/../../../etc', './../..', '~', '~/.ssh', '~root',
+    '${X:-/}', '$HOME', '/srv/$X', '/:/host', 'c:/etc', '/srv\n/etc', ' /etc', '.', './', '',
+  ])('flags %j', (hostPath) => {
+    expect(findDangerousBindMount([{ hostPath, containerPath: '/x' }])).toBe(hostPath)
+  })
+
+  it.each([
+    '/var', '/var/lib', '/var/spool/cron', '/var/lib/dpkg', '/usr', '/usr/local/bin', '/bin', '/sbin', '/lib', '/lib64', '/snap',
+    '/sysroot/etc', '/.snapshots/1/snapshot/etc', '/tmp', '/tmp/bms-deploy/bms-other', '/opt', '/opt/stapelwerk/.env.production',
+  ])(
+    'flags %s, a system folder or a parent of one',
+    (hostPath) => {
+      expect(findDangerousBindMount([{ hostPath, containerPath: '/x' }])).toBe(hostPath)
+    },
+  )
+
+  it.each(['/data:/etc', '/data:rw', '$X', 'data', '', '/x/$Y'])('flags the container path %j', (containerPath) => {
+    expect(findDangerousBindMount([{ hostPath: '/srv/x', containerPath }])).not.toBeNull()
+  })
+
+  // Logs are what Promtail in the catalog asks for
+  it.each(['/srv', '/mnt/user/media', '/data', '/opt/a..b', '/opt/appdata', '/volume1/docker', '/var/log', '/var/media', '/tmp/transcode', './conf', 'conf/nginx', 'my-volume_1.0'])(
+    'allows %s',
+    (hostPath) => {
+      expect(findDangerousBindMount([{ hostPath, containerPath: '/x' }])).toBeNull()
+    },
+  )
 })
 
 describe('assertSafeBindMounts', () => {

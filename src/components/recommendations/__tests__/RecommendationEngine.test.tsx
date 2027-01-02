@@ -1,7 +1,7 @@
 import React from 'react';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor, act } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { vi, describe, it, expect, beforeEach } from 'vitest';
+import { vi, describe, it, expect, beforeEach, afterEach } from 'vitest';
 
 // Mock the tRPC client the component actually imports (@/utils/trpc)
 vi.mock('@/utils/trpc', () => ({
@@ -36,21 +36,26 @@ vi.mock('@/stores/stack-builder', () => ({
   useStackServices: vi.fn(),
 }));
 
+// Shared analytics spies. vi.hoisted so the hoisted vi.mock factory below can
+// reference one single object — the hook hands the same spies to every render,
+// which is what makes "exactly one event per click" assertable.
+const analyticsMocks = vi.hoisted(() => ({
+  trackRecommendationViewed: vi.fn(),
+  trackRecommendationClicked: vi.fn(),
+  trackTemplateApplied: vi.fn(),
+  trackServiceAdded: vi.fn(),
+  trackFeedback: vi.fn(),
+  trackSearch: vi.fn(),
+  trackFilter: vi.fn(),
+  trackOptimization: vi.fn(),
+  updateContext: vi.fn(),
+  getSummary: vi.fn(),
+  setEnabled: vi.fn(),
+}));
+
 // Mock the analytics hook (fires tracking side effects otherwise)
 vi.mock('@/lib/analytics/recommendation-analytics', () => ({
-  useRecommendationAnalytics: () => ({
-    trackRecommendationViewed: vi.fn(),
-    trackRecommendationClicked: vi.fn(),
-    trackTemplateApplied: vi.fn(),
-    trackServiceAdded: vi.fn(),
-    trackFeedback: vi.fn(),
-    trackSearch: vi.fn(),
-    trackFilter: vi.fn(),
-    trackOptimization: vi.fn(),
-    updateContext: vi.fn(),
-    getSummary: vi.fn(),
-    setEnabled: vi.fn(),
-  }),
+  useRecommendationAnalytics: () => analyticsMocks,
 }));
 
 // Mock UI components
@@ -106,6 +111,7 @@ vi.mock('lucide-react', () => ({
 }));
 
 import { RecommendationEngine } from '../RecommendationEngine';
+import { I18nProvider } from '@/lib/i18n/client';
 import { trpc } from '@/utils/trpc';
 import { useStackServices } from '@/stores/stack-builder';
 
@@ -113,6 +119,7 @@ const mockUseStackServices = vi.mocked(useStackServices);
 const mockGetRecommendations = vi.mocked((trpc as any).templates.getRecommendations.useQuery);
 const mockGetPopular = vi.mocked((trpc as any).templates.getPopular.useQuery);
 const mockGetForServices = vi.mocked((trpc as any).recommendations.getForServices.useQuery);
+const mockTrackOptimization = analyticsMocks.trackOptimization;
 
 // Stack entries follow the stack-builder shape: { service: { name, category: { slug } } }
 const stackService = (id: string, name: string, categorySlug: string) => ({
@@ -270,6 +277,26 @@ describe('RecommendationEngine', () => {
       expect(screen.getByText('Perfect match for your PostgreSQL setup')).toBeInTheDocument();
       expect(screen.getByText('90% match')).toBeInTheDocument();
       expect(screen.getByText('1,500 downloads')).toBeInTheDocument();
+    });
+
+    it('groups the download count with the app language, not the browser language', () => {
+      mockGetRecommendations.mockReturnValue({
+        data: mockRecommendationsData,
+        isLoading: false,
+        isError: false,
+        error: null,
+        refetch: vi.fn(),
+      } as any);
+
+      render(
+        <I18nProvider initialLocale="de">
+          <RecommendationEngine />
+        </I18nProvider>,
+      );
+
+      expect(screen.getByText('1.500 downloads')).toBeInTheDocument();
+      expect(screen.getByText('2.200 downloads')).toBeInTheDocument();
+      expect(screen.queryByText('1,500 downloads')).not.toBeInTheDocument();
     });
 
     it('displays service recommendations in Services tab', async () => {
@@ -517,6 +544,185 @@ describe('RecommendationEngine', () => {
       await user.click(reAnalyzeButton);
 
       expect(refetchMock).toHaveBeenCalled();
+    });
+
+    afterEach(() => {
+      // The click tests below run on fake timers — never leak them into other tests.
+      vi.useRealTimers();
+    });
+
+    // Only the refetch's own timer belongs to the fake clock. Vitest otherwise
+    // fakes queueMicrotask/nextTick/Date/rAF as well, which freezes React's own
+    // act flush — the click would hang until the test times out instead of
+    // asserting. setTimeout/clearTimeout alone cover the refetch delay and keep
+    // vi.getTimerCount() meaningful for the removed 1500 ms wait.
+    const useFakeRefetchTimer = () => vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+
+    it('finishes re-analyze as soon as the refetch resolves — no simulated 1500 ms', async () => {
+      useFakeRefetchTimer();
+      const refetchMock = vi.fn().mockResolvedValue({ data: mockRecommendationsData });
+      mockGetRecommendations.mockReturnValue({
+        data: mockRecommendationsData,
+        isLoading: false,
+        isError: false,
+        error: null,
+        refetch: refetchMock,
+      } as any);
+
+      render(<RecommendationEngine />);
+
+      fireEvent.click(screen.getByText('Optimize'));
+      expect(refetchMock).toHaveBeenCalledTimes(0);
+
+      fireEvent.click(screen.getByRole('button', { name: 'Re-analyze' }));
+      expect(refetchMock).toHaveBeenCalledTimes(1);
+
+      // Nothing but the real refetch is awaited: flushing 0 ms ends the click.
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(0);
+      });
+
+      expect(screen.getByRole('button', { name: 'Re-analyze' })).toBeEnabled();
+      expect(screen.queryByText('Analyzing...')).not.toBeInTheDocument();
+      expect(vi.getTimerCount()).toBe(0);
+    });
+
+    it('ends the loading state when a 200 ms refetch resolves, not 200 + 1500 ms later', async () => {
+      useFakeRefetchTimer();
+      const refetchMock = vi.fn(
+        () => new Promise<void>((resolve) => setTimeout(resolve, 200))
+      );
+      mockGetRecommendations.mockReturnValue({
+        data: mockRecommendationsData,
+        isLoading: false,
+        isError: false,
+        error: null,
+        refetch: refetchMock,
+      } as any);
+
+      render(<RecommendationEngine />);
+
+      fireEvent.click(screen.getByText('Optimize'));
+      fireEvent.click(screen.getByRole('button', { name: 'Re-analyze' }));
+      expect(refetchMock).toHaveBeenCalledTimes(1);
+
+      // 199 ms: the refetch is still in flight, so the loading state is shown.
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(199);
+      });
+      expect(screen.getByRole('button', { name: 'Analyzing...' })).toBeDisabled();
+
+      // The refetch's own 200 ms are the whole duration — no extra wait on top.
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1);
+      });
+      expect(screen.getByRole('button', { name: 'Re-analyze' })).toBeEnabled();
+      expect(screen.queryByText('Analyzing...')).not.toBeInTheDocument();
+    });
+
+    it('still completes the click when the query is disabled (draft ids, no refetch)', async () => {
+      useFakeRefetchTimer();
+      mockUseStackServices.mockReturnValue({
+        services: [
+          stackService('draft-1', 'PostgreSQL', 'databases'),
+          stackService('draft-2', 'Nginx', 'web-servers'),
+        ],
+      } as any);
+      const refetchMock = vi.fn().mockResolvedValue({ data: undefined });
+      mockGetRecommendations.mockReturnValue({
+        data: undefined,
+        isLoading: false,
+        isError: false,
+        error: null,
+        refetch: refetchMock,
+      } as any);
+
+      render(<RecommendationEngine />);
+
+      // Non-numeric draft ids are filtered out → query disabled → no server call.
+      const queryOptions = mockGetRecommendations.mock.calls[0]?.[1] as Record<string, unknown>;
+      expect(queryOptions).toMatchObject({ enabled: false });
+
+      fireEvent.click(screen.getByText('Optimize'));
+      fireEvent.click(screen.getByRole('button', { name: 'Re-analyze' }));
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(0);
+      });
+
+      expect(screen.getByRole('button', { name: 'Re-analyze' })).toBeEnabled();
+      expect(screen.queryByText('Analyzing...')).not.toBeInTheDocument();
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    });
+
+    it('re-analyzes from the error state without touching the fallback card', async () => {
+      useFakeRefetchTimer();
+      const refetchMock = vi.fn().mockResolvedValue({ data: null });
+      mockGetRecommendations.mockReturnValue({
+        data: null,
+        isLoading: false,
+        isError: true,
+        error: new Error('Failed to fetch recommendations'),
+        refetch: refetchMock,
+      } as any);
+
+      render(<RecommendationEngine />);
+      expect(screen.getByText('No template recommendations available')).toBeInTheDocument();
+
+      fireEvent.click(screen.getByText('Optimize'));
+      fireEvent.click(screen.getByRole('button', { name: 'Re-analyze' }));
+      expect(refetchMock).toHaveBeenCalledTimes(1);
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(0);
+      });
+      expect(screen.getByRole('button', { name: 'Re-analyze' })).toBeEnabled();
+
+      fireEvent.click(screen.getByText('Templates'));
+      expect(screen.getByText('No template recommendations available')).toBeInTheDocument();
+      expect(screen.getByText('Try adding more services to your stack')).toBeInTheDocument();
+    });
+
+    it('tracks exactly one optimization event per re-analyze click', async () => {
+      useFakeRefetchTimer();
+      const refetchMock = vi.fn().mockResolvedValue({ data: mockRecommendationsData });
+      mockGetRecommendations.mockReturnValue({
+        data: mockRecommendationsData,
+        isLoading: false,
+        isError: false,
+        error: null,
+        refetch: refetchMock,
+      } as any);
+
+      render(<RecommendationEngine />);
+
+      fireEvent.click(screen.getByText('Optimize'));
+      expect(mockTrackOptimization).toHaveBeenCalledTimes(0);
+
+      fireEvent.click(screen.getByRole('button', { name: 'Re-analyze' }));
+      expect(mockTrackOptimization).toHaveBeenCalledTimes(1);
+      expect(mockTrackOptimization).toHaveBeenCalledWith(
+        'performance',
+        'medium',
+        2,
+        'recommendation_engine',
+        'applied'
+      );
+
+      // The click itself settles right away — no timer wait on top of the event.
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(0);
+      });
+      expect(screen.getByRole('button', { name: 'Re-analyze' })).toBeEnabled();
+    });
+
+    it('has no re-analyze button for an empty stack (guided start card)', () => {
+      mockUseStackServices.mockReturnValue(emptyStack as any);
+      render(<RecommendationEngine />);
+
+      expect(screen.getByText('Start your stack')).toBeInTheDocument();
+      expect(screen.queryAllByText('Re-analyze')).toHaveLength(0);
+      expect(screen.queryAllByRole('button', { name: 'Re-analyze' })).toHaveLength(0);
     });
   });
 

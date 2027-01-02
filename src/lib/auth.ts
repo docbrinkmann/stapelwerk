@@ -4,6 +4,7 @@ import CredentialsProvider from "next-auth/providers/credentials"
 import { prisma } from "./prisma"
 import { verifyPassword } from "./password"
 import { isLockedOut, recordFailure, recordSuccess } from "./auth-throttle"
+import { passwordStamp, sessionUser } from "./session-user"
 
 /**
  * NextAuth configuration: credentials (email + password) against the users
@@ -20,6 +21,7 @@ export const authOptions: NextAuthOptions = {
       async authorize(credentials) {
         if (!credentials?.email || !credentials?.password) return null
         const email = credentials.email.toLowerCase().trim()
+        if (email.length > 254) return null // longer than any address can be, and the throttle keeps it
         // Throttle online brute force / credential stuffing per email.
         if (isLockedOut(email)) return null
         const user = await prisma.users.findUnique({ where: { email } })
@@ -28,7 +30,13 @@ export const authOptions: NextAuthOptions = {
           return null
         }
         recordSuccess(email)
-        return { id: user.id, email: user.email, name: user.name, role: (user as any).role ?? 'user' }
+        return {
+          id: user.id,
+          email: user.email,
+          name: user.name,
+          role: (user as any).role ?? 'user',
+          stamp: passwordStamp(user.passwordHash),
+        }
       },
     }),
   ],
@@ -37,21 +45,20 @@ export const authOptions: NextAuthOptions = {
     signIn: "/auth/signin",
   },
   callbacks: {
-    async jwt({ token, user, trigger }) {
+    async jwt({ token, user }) {
       if (user) {
         token.userId = (user as any).id
         token.role = (user as any).role ?? 'user'
+        token.stamp = user.stamp
+        return token
       }
-      // useSession().update() after a profile edit: refresh name + role from the DB
-      if (trigger === "update" && token.userId) {
-        const dbUser = await prisma.users.findUnique({
-          where: { id: token.userId as string },
-          select: { name: true, role: true },
-        })
-        if (dbUser) {
-          token.name = dbUser.name
-          token.role = (dbUser as any).role ?? 'user'
-        }
+      // Every later read: end the session with its account or password, keep name
+      // and role current. A database failure signs nobody out, the API asks again.
+      const current = await sessionUser(prisma, token).catch(() => undefined)
+      if (current === null) throw new Error('Session ended: account gone or password changed')
+      if (current) {
+        token.name = current.name
+        token.role = current.role
       }
       return token
     },

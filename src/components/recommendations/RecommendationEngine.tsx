@@ -20,7 +20,8 @@ import {
 import { trpc } from '@/utils/trpc';
 import { useStackServices } from '@/stores/stack-builder';
 import { useRecommendationAnalytics } from '@/lib/analytics/recommendation-analytics';
-import { useT } from '@/lib/i18n/client';
+import { useLocale, useT } from '@/lib/i18n/client';
+import { formatNumber } from '@/lib/i18n/messages';
 import {
   generateStackOptimizations,
   SUGGESTION_LABELS,
@@ -171,8 +172,6 @@ export function RecommendationEngine({
     
     try {
       await refetchRecommendations();
-      // Simulate analysis time for UX
-      await new Promise(resolve => setTimeout(resolve, 1500));
     } finally {
       setIsAnalyzing(false);
     }
@@ -185,6 +184,7 @@ export function RecommendationEngine({
   };
 
   const t = useT();
+  const locale = useLocale();
 
   const getPriorityColor = (priority: string) => {
     switch (priority) {
@@ -335,7 +335,7 @@ export function RecommendationEngine({
                             </div>
                             <div className="flex items-center gap-1">
                               <Users className="h-3 w-3" />
-                              {template.downloads.toLocaleString()} downloads
+                              {formatNumber(locale, template.downloads)} downloads
                             </div>
                           </div>
                           

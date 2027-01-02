@@ -20,7 +20,7 @@ import { spawn } from 'child_process'
 import { mkdir, writeFile } from 'fs/promises'
 import path from 'path'
 import os from 'os'
-import { parse as parseYaml, stringify as stringifyYaml } from 'yaml'
+import { parseCompose, stringifyCompose } from './compose-yaml'
 
 /** Where deploy compose files are staged before `docker compose` runs. */
 const DEPLOY_ROOT = path.join(os.tmpdir(), 'bms-deploy')
@@ -68,7 +68,7 @@ export function sanitizeProjectName(stackId: string): string {
  * containers `<project>-<service>-N`, keeping every deploy isolated.
  */
 export function stripContainerNames(composeYaml: string): string {
-  const doc = parseYaml(composeYaml) as unknown
+  const doc = parseCompose(composeYaml)
   if (doc && typeof doc === 'object') {
     const services = (doc as { services?: unknown }).services
     if (services && typeof services === 'object') {
@@ -79,7 +79,7 @@ export function stripContainerNames(composeYaml: string): string {
       }
     }
   }
-  return stringifyYaml(doc, { lineWidth: 0 })
+  return stringifyCompose(doc)
 }
 
 /**
@@ -106,13 +106,16 @@ export async function runCompose(opts: RunComposeOptions): Promise<RunComposeRes
 
   onLog(`$ docker ${args.join(' ')}`)
 
+  // Only what the docker CLI needs. compose fills in any variable a file names,
+  // and this process holds the session secret and the database URL.
+  const env = Object.fromEntries(
+    Object.entries(process.env).filter(([name]) => /^(PATH|HOME|DOCKER_\w+|(HTTPS?|NO)_PROXY)$/i.test(name)),
+  ) as NodeJS.ProcessEnv
+
   return new Promise<RunComposeResult>((resolve) => {
     const child = spawn('docker', args, {
       cwd: dir,
-      env: {
-        ...process.env,
-        DOCKER_HOST: process.env.DOCKER_HOST ?? DEFAULT_DOCKER_HOST,
-      },
+      env: { ...env, DOCKER_HOST: process.env.DOCKER_HOST ?? DEFAULT_DOCKER_HOST },
     })
 
     const emit = (chunk: Buffer): void => {

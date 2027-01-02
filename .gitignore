@@ -74,7 +74,7 @@ secrets/
 !secrets/.gitkeep
 
 # Test-run artifacts (winston writes here during tests)
-logs/
+/logs/
 audit-archives/
 test-results.json
 tsconfig.tsbuildinfo

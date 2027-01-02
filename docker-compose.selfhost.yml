@@ -3,7 +3,8 @@
 #   1. cp .env.example .env          # then set POSTGRES_PASSWORD + NEXTAUTH_SECRET
 #   2. docker compose -f docker-compose.selfhost.yml up -d --build
 #   3. docker compose -f docker-compose.selfhost.yml --profile setup run --rm migrate
-#   4. open http://localhost:3000 — log in with demo@stapelwerk.dev / $SEED_DEMO_PASSWORD
+#   4. open http://localhost:3000 — log in with demo@stapelwerk.dev and the
+#      password step 3 printed (or the SEED_DEMO_PASSWORD you set before it)
 #
 # Derived from docker-compose.prod.yml, minus operator-specific machinery
 # (file-mounted secrets, Sentry, CI registry variables). Until a prebuilt
@@ -134,7 +135,7 @@ services:
     command: sh -c "npx prisma db push --skip-generate && npx tsx prisma/seed.ts"
     environment:
       DATABASE_URL: postgresql://${POSTGRES_USER:-stapelwerk}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-stapelwerk}
-      SEED_DEMO_PASSWORD: ${SEED_DEMO_PASSWORD:-changeme}
+      SEED_DEMO_PASSWORD: ${SEED_DEMO_PASSWORD:-}
     depends_on:
       postgres:
         condition: service_healthy

@@ -11,12 +11,9 @@ import { DeployExportModal } from './DeployExportModal';
 
 /**
  * Live, deployable docker-compose preview for the stack builder. Reflects the
- * current stack (services + per-service configuration) and surfaces any secrets
- * the generator auto-filled for required secret env vars.
- *
- * Generation is memoized on a stable signature of the stack so the displayed
- * YAML/secrets stay stable while the stack is unchanged — a re-render (hover,
- * panel toggle, …) does not spam fresh random passwords.
+ * current stack (services + per-service configuration) and surfaces the passwords
+ * made up for required secret env vars. The builder store keeps those, so they
+ * stay the same through every change and reload.
  */
 export function StackComposePreview() {
   const t = useT();
@@ -24,15 +21,14 @@ export function StackComposePreview() {
   const description = useStackBuilderStore(state => state.description);
   const isPublic = useStackBuilderStore(state => state.isPublic);
   const services = useStackBuilderStore(state => state.services);
+  const knownSecrets = useStackBuilderStore(state => state.secrets);
 
   const [showDeployModal, setShowDeployModal] = useState(false);
 
   const { stack, composeYaml, envFile, secrets } = useMemo(() => {
-    const stack: PersistedStack = { name, description, isPublic, services };
+    const stack: PersistedStack = { name, description, isPublic, services, secrets: knownSecrets };
     return { stack, ...buildComposeBundle(stack) };
-    // Regenerate only when the stack content actually changes. `services` is a
-    // content-stable reference (immer), so unrelated re-renders keep secrets steady.
-  }, [name, description, isPublic, services]);
+  }, [name, description, isPublic, services, knownSecrets]);
 
   const secretEntries = Object.entries(secrets);
 

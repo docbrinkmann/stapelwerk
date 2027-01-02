@@ -229,8 +229,8 @@ services:
     command: sh -c "npx prisma db push --skip-generate && npx tsx prisma/seed.ts"
     environment:
       DATABASE_URL: postgresql://${POSTGRES_USER:-stapelwerk_user}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-stapelwerk}
-      SEED_DEMO_PASSWORD: ${SEED_DEMO_PASSWORD:-demo1234}
-      # Hosted marker: the seed skips the known-password demo admin when true.
+      SEED_DEMO_PASSWORD: ${SEED_DEMO_PASSWORD:-}
+      # Hosted marker: the seed skips the initial admin when true.
       BILLING_ENABLED: ${BILLING_ENABLED:-false}
     depends_on:
       postgres:

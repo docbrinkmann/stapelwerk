@@ -17,6 +17,7 @@ declare module "next-auth" {
   interface User {
     id: string
     isAdmin?: boolean
+    stamp?: string
   }
 }
 
@@ -27,5 +28,7 @@ declare module "next-auth/jwt" {
   interface JWT {
     id: string
     isAdmin?: boolean
+    userId?: string
+    stamp?: string
   }
 }

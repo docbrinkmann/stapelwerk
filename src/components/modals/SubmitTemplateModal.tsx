@@ -287,11 +287,7 @@ const SubmitTemplateModal: React.FC<SubmitTemplateModalProps> = ({
 
   const handleSavedThenSubmit = useCallback((saved: { id: string }) => {
     setShowSaveModal(false);
-    if (saved?.id) {
-      // Track the persisted id so a retry reuses it instead of re-saving.
-      try { (useStackBuilder as any).setState?.({ id: saved.id }); } catch { /* noop */ }
-      void doSubmit(saved.id);
-    }
+    if (saved?.id) void doSubmit(saved.id);
   }, [doSubmit]);
 
   const getDifficultyColor = (difficulty: string) => {

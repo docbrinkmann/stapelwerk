@@ -12,6 +12,7 @@
 
 const MAX_FAILURES = 5
 const WINDOW_MS = 15 * 60 * 1000 // 15 minutes
+const MAX_KEYS = 10_000 // the oldest address makes room, or made-up ones would fill the memory
 
 interface Attempt {
   failures: number
@@ -42,6 +43,12 @@ export function recordFailure(email: string, now: number = Date.now()): void {
   const k = keyOf(email)
   const a = attempts.get(k)
   if (!a || now - a.lastAt > WINDOW_MS) {
+    if (!a && attempts.size >= MAX_KEYS) {
+      for (const oldest of attempts.keys()) {
+        attempts.delete(oldest)
+        break
+      }
+    }
     attempts.set(k, { failures: 1, firstAt: now, lastAt: now })
     return
   }

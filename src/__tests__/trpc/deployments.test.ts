@@ -6,7 +6,7 @@ import { cleanupTestData, createTestData } from '../helpers/test-data-factory'
 
 const createCaller = async (userId?: string) => {
   const ctx = await createTRPCContext({
-    userId,
+    user: userId ? { id: userId, role: 'admin' } : undefined, // targets take an admin
     req: {} as any,
     res: {} as any,
   })

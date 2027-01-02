@@ -103,6 +103,23 @@ describe('runCompose', () => {
     expect(lines.some((l) => l.includes('docker compose -p bms-abc up -d'))).toBe(true)
   })
 
+  // compose puts variables of its process into any file that names them
+  it('starts docker without the secrets of this process', async () => {
+    vi.stubEnv('NEXTAUTH_SECRET', 'do-not-pass-on')
+    vi.stubEnv('DATABASE_URL', 'do-not-pass-on')
+    vi.stubEnv('DOCKER_CONFIG', '/etc/docker-cli')
+    spawnMock.mockImplementation(() => {
+      const child = fakeChild()
+      setImmediate(() => child.emit('close', 0))
+      return child
+    })
+    await runCompose({ project: 'bms-abc', composeYaml: 'services: {}\n', action: 'up', onLog: () => undefined, rootDir: ROOT })
+    vi.unstubAllEnvs()
+    const { env } = spawnMock.mock.calls[0][2]
+    expect(JSON.stringify(env)).not.toContain('do-not-pass-on')
+    expect(env).toMatchObject({ PATH: process.env.PATH, HOME: process.env.HOME, DOCKER_CONFIG: '/etc/docker-cli' })
+  })
+
   it('runs `down` for the teardown action and returns the exit code', async () => {
     spawnMock.mockImplementation(() => {
       const child = fakeChild()

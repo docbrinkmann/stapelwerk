@@ -42,6 +42,7 @@ describe('authorization hardening', () => {
     await expect(user.services.update({ id: 1, dockerImage: 'evil/x:latest' } as any)).rejects.toMatchObject({ code: 'FORBIDDEN' })
     await expect(user.templates.delete({ id: 't1' } as any)).rejects.toMatchObject({ code: 'FORBIDDEN' })
     await expect(user.imports.approve({ id: 'i1' } as any)).rejects.toMatchObject({ code: 'FORBIDDEN' })
+    await expect(user.recommendations.analyzePatterns()).rejects.toMatchObject({ code: 'FORBIDDEN' })
   })
 
   it('an admin passes the gate (not FORBIDDEN)', async () => {
@@ -103,6 +104,50 @@ describe('a public stack belongs to its owner', () => {
   it('the owner can still change it', async () => {
     const owner = await userCaller('owner')
     await expect(owner.stacks.update({ id: 'pub', name: 'Renamed' })).resolves.toMatchObject({ name: 'Renamed' })
+  })
+
+  // The approval covers what the admin saw. Without this an author could have a
+  // harmless stack approved and swap its services afterwards.
+  it.each<[string, (c: Caller) => Promise<unknown>]>([
+    ['update (name)', (c) => c.stacks.update({ id: 'pub', name: 'Renamed' })],
+    ['update (services)', (c) => c.stacks.update({ id: 'pub', services: [{ serviceId: otherServiceId }] })],
+    ['addService', (c) => c.stacks.addService({ stackId: 'pub', serviceId: otherServiceId, order: 2 })],
+    ['removeService', (c) => c.stacks.removeService({ stackId: 'pub', serviceId })],
+    ['updateServiceConfig', (c) => c.stacks.updateServiceConfig({ stackId: 'pub', serviceId, configuration: {} })],
+  ])('stacks.%s by the owner needs a new approval', async (_name, call) => {
+    await call(await userCaller('owner'))
+    await expect(prisma.stacks.findUnique({ where: { id: 'pub' } })).resolves.toMatchObject({ status: 'pending_approval' })
+    const visitor = await userCaller('visitor')
+    expect((await visitor.stacks.getPublicTemplates({})).stacks).toEqual([])
+    expect(await visitor.community.getPopularStacks({})).toEqual([])
+  })
+
+  it('saving the same text again keeps the approval', async () => {
+    const owner = await userCaller('owner')
+    await expect(owner.stacks.update({ id: 'pub', name: 'Published', description: 'd' })).resolves.toMatchObject({ status: 'public' })
+  })
+
+  it('nothing but the review publishes', async () => {
+    const author = await userCaller('author')
+    for (const status of ['public', 'pending_approval'] as never[]) {
+      await expect(author.stacks.create({ name: 'Mine', status })).rejects.toMatchObject({ code: 'BAD_REQUEST' })
+    }
+    const mine = await author.stacks.create({ name: 'Mine', isPublic: true, isTemplate: true } as never)
+    expect(mine.status).toBe('draft')
+    expect(mine.isTemplate).not.toBe(true)
+    await expect(author.stacks.update({ id: mine.id, status: 'public' as never })).rejects.toMatchObject({ code: 'BAD_REQUEST' })
+
+    await author.stacks.submitForApproval({ id: mine.id })
+    await (await adminCaller()).admin.reviewTemplate({ stackId: mine.id, action: 'approve' })
+    const listed = (await author.stacks.getPublicTemplates({})).stacks.map((s: { id: string }) => s.id)
+    expect(listed).toContain(mine.id)
+  })
+
+  it('making it private closes the link and the listings', async () => {
+    await (await userCaller('owner')).stacks.update({ id: 'pub', isPublic: false })
+    const visitor = await userCaller('visitor')
+    await expect(visitor.stacks.getSharedStack({ shareId: 'pub' })).rejects.toMatchObject({ code: 'FORBIDDEN' })
+    expect((await visitor.stacks.getPublicTemplates({})).stacks).toEqual([])
   })
 
   it.each<[string, (c: Caller) => Promise<unknown>]>([

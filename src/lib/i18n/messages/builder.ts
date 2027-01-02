@@ -267,6 +267,12 @@ export const builderEn = {
   'builder.imageUpdateApply': 'Update to {tag}',
   'builder.imageResetTag': 'Use catalog default',
   'builder.imageOverrideNote': 'Applies to what you export or deploy from the builder.',
+  // Share dialog
+  'builder.shareSubmit': 'Share stack',
+  'builder.shareStop': 'Stop sharing',
+  'builder.sharePublicOn': 'Anyone with the link can view and copy it. Passwords, variables and folders you entered stay hidden.',
+  'builder.shareLink': 'Link',
+  'builder.shareOpenLink': 'Open link',
 } as const
 
 export const builderDe: Record<keyof typeof builderEn, string> = {
@@ -537,4 +543,10 @@ export const builderDe: Record<keyof typeof builderEn, string> = {
   'builder.imageUpdateApply': 'Update auf {tag}',
   'builder.imageResetTag': 'Katalog-Standard verwenden',
   'builder.imageOverrideNote': 'Gilt für das, was du aus dem Builder exportierst oder deployst.',
+  // Share dialog
+  'builder.shareSubmit': 'Stack teilen',
+  'builder.shareStop': 'Teilen beenden',
+  'builder.sharePublicOn': 'Alle mit dem Link können ihn ansehen und kopieren. Deine Passwörter, Variablen und Ordner bleiben verborgen.',
+  'builder.shareLink': 'Link',
+  'builder.shareOpenLink': 'Link öffnen',
 }

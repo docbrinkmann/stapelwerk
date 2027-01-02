@@ -35,14 +35,20 @@ Requirements: Docker with the compose plugin, ~2 GB RAM.
 ```bash
 git clone https://github.com/docbrinkmann/stapelwerk.git && cd stapelwerk
 cp .env.example .env
-# edit .env: set POSTGRES_PASSWORD and NEXTAUTH_SECRET (openssl rand -base64 32),
-# and pick SEED_DEMO_PASSWORD — it becomes your login password
+# edit .env: set POSTGRES_PASSWORD and NEXTAUTH_SECRET (openssl rand -base64 32)
 docker compose -f docker-compose.selfhost.yml up -d --build
 docker compose -f docker-compose.selfhost.yml --profile setup run --rm migrate
 ```
 
-Open http://localhost:3000 and log in as `demo@stapelwerk.dev` with your
-`SEED_DEMO_PASSWORD`. (There is no public sign-up; the seed creates your user.)
+The last command prints your login: `demo@stapelwerk.dev` and a password made up
+for your instance. It is shown once; to choose your own, set `SEED_DEMO_PASSWORD`
+in `.env` first. Then open http://localhost:3000. (There is no public sign-up.)
+
+Lost it? This sets a new one, from `SEED_DEMO_PASSWORD` or made up:
+
+```bash
+docker compose -f docker-compose.selfhost.yml --profile setup run --rm -e SEED_RESET_ADMIN=true migrate
+```
 
 Serving on a LAN name or domain? Set `NEXTAUTH_URL`, `NEXT_PUBLIC_APP_URL`,
 `NEXT_PUBLIC_WS_URL` and `ALLOWED_ORIGINS` in `.env` accordingly before
@@ -56,7 +62,9 @@ you only want composing and export. See [SECURITY.md](SECURITY.md).
 
 **Self-host promise:** a self-hosted Stapelwerk has **all features, no
 gates**. Plan limits and billing exist only on the hosted instance and are
-never part of the self-host experience.
+never part of the self-host experience. Deploying from the app to a server takes
+an admin, because it controls that server. More accounts come with mail sign-up;
+make one an admin with `update users set role = 'admin' where email = '…'`.
 
 ## Development
 

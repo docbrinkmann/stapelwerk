@@ -1,5 +1,6 @@
-import { stringify as yamlStringify, parse as yamlParse } from 'yaml';
+import { parse as yamlParse } from 'yaml';
 import { trpc } from '@/utils/trpc';
+import { stringifyCompose } from '@/lib/deploy/compose-yaml';
 import type { StackService, StackServiceConfiguration, ServiceDependency, PortMapping } from '@/types/stack';
 import type { Service, ServiceEnvVar, ServiceVolume } from '@/types/service';
 
@@ -15,6 +16,11 @@ export interface PersistedStack {
   authorId?: string;
   /** DB lifecycle status ('draft', 'public', …); unsaved local drafts are 'draft'. */
   status?: string;
+  /**
+   * Passwords made up for this stack, keyed `${slug}.${ENV_VAR}`. A database takes
+   * its password only when it creates its volume, so every compose repeats them.
+   */
+  secrets?: Record<string, string>;
 }
 
 export interface AutoSaveOptions {
@@ -51,9 +57,9 @@ export interface GeneratedCompose {
 /** Options for {@link generateComposeWithSecrets}. */
 export interface GenerateComposeOptions {
   /**
-   * Replace every secret env value with a placeholder instead of a real value.
-   * Used for PUBLIC views (shared-stack pages) so passwords are never exposed.
-   * No secrets are generated or returned when this is on.
+   * Replace every secret and every value the owner typed with a placeholder, only
+   * catalog defaults stay readable. Used for PUBLIC views (shared-stack pages) so
+   * passwords are never exposed. No secrets are generated or returned when this is on.
    */
   maskSecrets?: boolean;
 }
@@ -62,9 +68,8 @@ export interface GenerateComposeOptions {
 export const SECRET_PLACEHOLDER = '<secret>';
 
 /**
- * Backstop for masking user-added env vars the catalog doesn't flag as secret.
- * Catalog `secret: true` is the authoritative signal; this name heuristic only
- * catches custom vars. Over-masking a public view is safe; under-masking isn't.
+ * Backstop for masking catalog vars with a default the catalog doesn't flag as
+ * secret. Over-masking a public view is safe; under-masking isn't.
  */
 function isSecretName(name: string): boolean {
   return /password|secret|token|api[_-]?key|credential|private[_-]?key/i.test(name);
@@ -118,6 +123,34 @@ function readVolumeMeta(service: Service): ServiceVolume[] {
   return [];
 }
 
+/** The made-up passwords of a stack, completed for services that have none yet. */
+export function completeSecrets(
+  services: StackService[],
+  known: Record<string, string> = {},
+): Record<string, string> {
+  const secrets = { ...known };
+  for (const ss of services) {
+    for (const ev of ss?.service ? readEnvMeta(ss.service) : []) {
+      if (ev.required && ev.secret && !ss.configuration?.environmentVariables?.[ev.name]) {
+        secrets[`${ss.service.slug}.${ev.name}`] ??= generateSecret();
+      }
+    }
+  }
+  return secrets;
+}
+
+/** Services the way the database stores them, with their made-up passwords filled in. */
+export function withSecrets(services: StackService[], secrets: Record<string, string> = {}): StackService[] {
+  return services.map((ss) => {
+    const environmentVariables = { ...ss.configuration?.environmentVariables };
+    for (const ev of ss.service ? readEnvMeta(ss.service) : []) {
+      const secret = secrets[`${ss.service.slug}.${ev.name}`];
+      if (secret && !environmentVariables[ev.name]) environmentVariables[ev.name] = secret;
+    }
+    return { ...ss, configuration: { ...ss.configuration, environmentVariables } };
+  });
+}
+
 /** Derive a stable, unique, docker-safe volume/bind name from a container path. */
 function volumeName(slug: string, containerPath: string, used: Set<string>): string {
   const segments = containerPath.split('/').filter(Boolean);
@@ -163,7 +196,8 @@ function healthcheckFor(
   const img = image.toLowerCase();
   const base = { interval: '10s', timeout: '5s', retries: 5 };
   if (s === 'postgresql' || s === 'postgres' || /postgres/.test(img)) {
-    const user = environment.POSTGRES_USER || 'postgres';
+    // Masked: the container fills in whatever user the importer sets.
+    const user = environment.POSTGRES_USER === SECRET_PLACEHOLDER ? '"$POSTGRES_USER"' : environment.POSTGRES_USER || 'postgres';
     return { test: ['CMD-SHELL', `pg_isready -U ${user}`], ...base };
   }
   if (s === 'mysql' || s === 'mariadb' || /(mysql|mariadb)/.test(img)) {
@@ -204,8 +238,9 @@ function routeTargetSlug(networkMode: string | undefined): string | null {
 
 /**
  * Build a real, deployable docker-compose document from a stack and return the
- * serialized YAML plus any secrets that were auto-generated for required secret
- * env vars. Merges catalog metadata (env/volumes) with per-service user config.
+ * serialized YAML plus the secrets filled in for required secret env vars: those
+ * in `stack.secrets`, new ones where it has none. Merges catalog metadata
+ * (env/volumes) with per-service user config.
  */
 export function generateComposeWithSecrets(
   stack: PersistedStack,
@@ -288,15 +323,17 @@ export function generateComposeWithSecrets(
     const userEnv = (config.environmentVariables ?? {}) as Record<string, string>;
     for (const ev of readEnvMeta(service)) {
       const userValue = userEnv[ev.name];
-      if (opts.maskSecrets && (ev.secret || isSecretName(ev.name))) {
+      // The builder fills in catalog defaults, those are public anyway.
+      const typed = userValue !== undefined && userValue !== '' && userValue !== ev.default;
+      if (opts.maskSecrets && (typed || ev.secret || isSecretName(ev.name))) {
         // Public view: never expose the value, generated or user-supplied.
         environment[ev.name] = SECRET_PLACEHOLDER;
       } else if (userValue !== undefined && userValue !== '') {
         environment[ev.name] = String(userValue);
       } else if (ev.required && ev.secret) {
-        const value = generateSecret();
-        environment[ev.name] = value;
-        secrets[`${slug}.${ev.name}`] = value;
+        const key = `${slug}.${ev.name}`;
+        secrets[key] = stack.secrets?.[key] ?? generateSecret();
+        environment[ev.name] = secrets[key];
       } else if (ev.default !== undefined) {
         environment[ev.name] = ev.default;
       }
@@ -306,17 +343,7 @@ export function generateComposeWithSecrets(
     for (const [key, value] of Object.entries(userEnv)) {
       if (key in environment) continue;
       if (value === null || value === undefined || typeof value === 'object') continue;
-      environment[key] =
-        opts.maskSecrets && isSecretName(key) ? SECRET_PLACEHOLDER : String(value);
-    }
-    // Escape `$` → `$$` so docker compose (and Portainer/Coolify) don't
-    // interpolate literal `$` in passwords etc. Generated secrets are base64url
-    // (no `$`) so this is a no-op for them; the returned `secrets` map keeps the
-    // raw values.
-    for (const k of Object.keys(environment)) {
-      if (environment[k] !== SECRET_PLACEHOLDER) {
-        environment[k] = environment[k].replace(/\$/g, '$$$$');
-      }
+      environment[key] = opts.maskSecrets ? SECRET_PLACEHOLDER : String(value);
     }
     if (Object.keys(environment).length) svc.environment = environment;
 
@@ -341,12 +368,13 @@ export function generateComposeWithSecrets(
     }
     if (config.volumeMounts?.length) {
       for (const mount of config.volumeMounts) {
-        volumeEntries.push(
-          `${mount.hostPath}:${mountPath(mount.containerPath)}${mount.readOnly ? ':ro' : ''}`
-        );
+        // Folder names tell about their owner: the public view gets a neutral one.
+        const hostPath = opts.maskSecrets
+          ? `./${volumeName(slug, mount.containerPath, usedVolumeNames)}`
+          : mount.hostPath;
+        volumeEntries.push(`${hostPath}:${mountPath(mount.containerPath)}${mount.readOnly ? ':ro' : ''}`);
       }
     }
-    if (volumeEntries.length) svc.volumes = volumeEntries;
 
     // depends_on: resolve to container names (slugs).
     const depNames: string[] = [];
@@ -387,15 +415,27 @@ export function generateComposeWithSecrets(
       }
     }
 
-    services[slug] = svc;
+    // A `$` belongs to a password or the healthcheck's shell, compose would put a
+    // variable of whoever runs it there. In a folder it can only mean just that.
+    services[slug] = escapeDollars(svc);
+    if (volumeEntries.length) (services[slug] as { volumes: string[] }).volumes = volumeEntries;
   }
 
   const doc: Record<string, unknown> = { services };
   if (Object.keys(topLevelVolumes).length) doc.volumes = topLevelVolumes;
   doc.networks = { [APP_NETWORK]: { driver: 'bridge' } };
 
-  const yaml = yamlStringify(doc, { lineWidth: 0 });
-  return { yaml, secrets };
+  return { yaml: stringifyCompose(doc), secrets };
+}
+
+/** `$` → `$$` in every text. */
+function escapeDollars(value: unknown): unknown {
+  if (typeof value === 'string') return value.replace(/\$/g, '$$$$');
+  if (Array.isArray(value)) return value.map(escapeDollars);
+  if (value && typeof value === 'object') {
+    return Object.fromEntries(Object.entries(value).map(([key, v]) => [key, escapeDollars(v)]));
+  }
+  return value;
 }
 
 /**
@@ -443,6 +483,8 @@ export interface ApiConfigShape {
   portMappings: Record<string, string>;
   volumeMounts: Record<string, string>;
   dependsOn: string[];
+  /** Routes the service through another one, e.g. a VPN. Losing it opens its ports. */
+  networkMode?: string;
 }
 
 /**
@@ -489,6 +531,7 @@ export function stackConfigToApiShape(
     portMappings,
     volumeMounts,
     dependsOn,
+    ...(cfg.networkMode ? { networkMode: cfg.networkMode } : {}),
   };
 }
 
@@ -568,7 +611,15 @@ export class StackPersistenceService {
       if (!stored) return [];
       
       const stacks = JSON.parse(stored);
-      return Array.isArray(stacks) ? stacks : [];
+      if (!Array.isArray(stacks)) return [];
+
+      // Drafts from before passwords were kept with them: make them up once
+      const old = stacks.filter((stack) => stack && !stack.secrets);
+      if (old.length > 0) {
+        for (const stack of old) stack.secrets = completeSecrets(stack.services ?? []);
+        localStorage.setItem(this.config.localStorageKey, JSON.stringify(stacks));
+      }
+      return stacks;
     } catch (error) {
       console.error('Failed to load local stacks:', error);
       return [];
@@ -636,7 +687,7 @@ export class StackPersistenceService {
         description: stack.description || '',
         isPublic: stack.isPublic || false,
         status: 'draft' as const,
-        services: stack.services.map((stackService, index) => ({
+        services: withSecrets(stack.services, stack.secrets).map((stackService, index) => ({
           serviceId: stackService.serviceId,
           order: index + 1,
           // Builder config is the ARRAY shape; the API schema is RECORD.

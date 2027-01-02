@@ -60,6 +60,10 @@ const createCaller = async (userId?: string) => {
   return appRouter.createCaller(ctx);
 };
 
+// What admin.reviewTemplate writes: no owner can reach this state alone.
+const approve = (id: string) =>
+  prisma.stacks.update({ where: { id }, data: { status: 'public', isPublic: true, isTemplate: true } });
+
 describe('tRPC Stack Router', () => {
   beforeEach(async () => {
     await cleanupTestData();
@@ -127,8 +131,8 @@ describe('tRPC Stack Router', () => {
         });
         
         await caller.stacks.create({
-          name: 'Public Stack',
-          status: 'public'
+          name: 'Private Stack',
+          status: 'private'
         });
 
         // Test filtering by draft status
@@ -272,11 +276,8 @@ describe('tRPC Stack Router', () => {
         const caller2 = await createCaller('user-2');
 
         // Create public stack as user-1
-        const stack = await caller1.stacks.create({
-          name: 'Public Stack',
-          isPublic: true,
-          status: 'public'
-        });
+        const stack = await caller1.stacks.create({ name: 'Public Stack' });
+        await approve(stack.id);
 
         // Access as user-2 should work
         const result = await caller2.stacks.get({ id: stack.id });
@@ -796,19 +797,17 @@ describe('tRPC Stack Router', () => {
         const caller2 = await createCaller('user-2');
 
         // Create public templates
-        await caller1.stacks.create({
+        const lamp = await caller1.stacks.create({
           name: 'LAMP Stack Template',
-          description: 'Classic LAMP stack',
-          isTemplate: true,
-          status: 'public'
+          description: 'Classic LAMP stack'
         });
+        await approve(lamp.id);
 
-        await caller2.stacks.create({
+        const mean = await caller2.stacks.create({
           name: 'MEAN Stack Template',
-          description: 'MongoDB, Express, Angular, Node',
-          isTemplate: true,
-          status: 'public'
+          description: 'MongoDB, Express, Angular, Node'
         });
+        await approve(mean.id);
 
         // List public templates (no auth required)
         const publicCaller = await createCaller();
@@ -829,11 +828,8 @@ describe('tRPC Stack Router', () => {
 
         // Create multiple public templates
         for (let i = 1; i <= 5; i++) {
-          const created = await caller.stacks.create({
-            name: `Template ${i}`,
-            isTemplate: true,
-            status: 'public'
-          });
+          const created = await caller.stacks.create({ name: `Template ${i}` });
+          await approve(created.id);
           // Cursor pagination compares createdAt; fast in-memory creates can
           // share the same millisecond, so space the timestamps out
           await prisma.stacks.update({
@@ -899,10 +895,8 @@ describe('tRPC Stack Router', () => {
         const caller = await createCaller('user-1');
 
         // Create public stack
-        const stack = await caller.stacks.create({
-          name: 'Already Public',
-          status: 'public'
-        });
+        const stack = await caller.stacks.create({ name: 'Already Public' });
+        await approve(stack.id);
 
         await expect(
           caller.stacks.submitForApproval({ id: stack.id })
@@ -1167,7 +1161,6 @@ describe('tRPC Stack Router', () => {
         name: 'Shared PG',
         description: 'public db stack',
         isPublic: true,
-        status: 'public',
         services: [{
           serviceId: svc.id,
           order: 1,

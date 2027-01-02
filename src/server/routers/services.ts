@@ -14,9 +14,9 @@ const ServiceListInputSchema = z.object({
   cursor: z.string().optional(),
   limit: z.coerce.number().min(1).max(100).default(20),
   categoryId: z.coerce.number().optional(),
-  categories: z.array(z.string()).optional(), // Support multiple categories
+  categories: z.array(z.string().max(255)).max(100).optional(), // Support multiple categories
   status: z.nativeEnum(ServiceStatus).optional(),
-  search: z.string().optional(),
+  search: z.string().max(255).optional(),
   featuredOnly: z.boolean().optional().default(false),
   sortBy: z.enum(['popularity', 'name', 'createdAt', 'updatedAt']).optional() // Support sorting
 })

@@ -14,9 +14,9 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { useStackPersistence, stackPersistence } from '@/lib/stack-persistence';
-import { dbStackServicesToPersisted } from '@/lib/deploy/persisted-stack';
 import { trpc } from '@/utils/trpc';
 import { useT } from '@/lib/i18n/client';
+import { useToast } from '@/components/ui/use-toast';
 import { 
   Plus,
   Play,
@@ -91,7 +91,8 @@ export function DashboardClient() {
   });
 
   const { getLocalStacks, getStorageStats } = useStackPersistence();
-  const utils = trpc.useUtils();
+  const exportCompose = trpc.deployments.exportCompose.useMutation();
+  const { toast } = useToast();
 
   // Query analytics data from database
   const analyticsQuery = trpc.analytics.getAnalytics.useQuery(undefined, {
@@ -209,32 +210,29 @@ export function DashboardClient() {
     setShowShareModal(true);
   };
 
-  // Download a complete docker-compose.yml. The dashboard list only carries thin
-  // service data, so fetch the full stack (env/volumes/config + secrets) first.
+  // Download a complete docker-compose.yml. Saved stacks come from the server, it
+  // stores the passwords it makes up. Drafts (numeric id) exist only in this browser.
   const handleExportStack = async (stack: PersistedStack) => {
     try {
-      const full = await utils.stacks.get.fetch({ id: String(stack.id) });
-      const persisted = {
-        id: full.id,
-        name: full.name,
-        description: full.description ?? '',
-        isPublic: Boolean((full as { isPublic?: boolean }).isPublic),
-        services: dbStackServicesToPersisted(
-          full.stack_services as Parameters<typeof dbStackServicesToPersisted>[0],
-        ),
-      };
-      const yaml = stackPersistence.exportToDockerCompose(persisted);
+      const yaml = typeof stack.id === 'string'
+        ? await exportCompose.mutateAsync({ stackId: stack.id })
+        : stackPersistence.exportToDockerCompose(stack);
       const blob = new Blob([yaml], { type: 'text/yaml' });
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = `${(full.name || 'stack').toLowerCase().replace(/\s+/g, '-')}-docker-compose.yml`;
+      a.download = `${(stack.name || 'stack').toLowerCase().replace(/\s+/g, '-')}-docker-compose.yml`;
       document.body.appendChild(a);
       a.click();
       document.body.removeChild(a);
       URL.revokeObjectURL(url);
     } catch (err) {
       console.error('Failed to export stack:', err);
+      toast({
+        title: t('catalog.exportFailedTitle'),
+        description: err instanceof Error ? err.message : undefined,
+        variant: 'destructive',
+      });
     }
   };
 
@@ -645,12 +643,7 @@ export function DashboardClient() {
             setShowShareModal(false);
             setStackToShare(null);
           }}
-          initialStack={{
-            id: String(stackToShare.id || ''),
-            name: stackToShare.name,
-            description: stackToShare.description,
-            services: stackToShare.services
-          }}
+          initialStack={{ id: String(stackToShare.id || ''), name: stackToShare.name }}
         />
       )}
 

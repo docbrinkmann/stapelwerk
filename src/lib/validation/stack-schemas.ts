@@ -17,19 +17,25 @@ const ErrorMessages = {
   MIN_LENGTH: (field: string, min: number) => `${field} must be at least ${min} characters long`,
   MAX_LENGTH: (field: string, max: number) => `${field} must not exceed ${max} characters`,
   POSITIVE_NUMBER: (field: string) => `${field} must be a positive number`,
+  TOO_MANY: (field: string, max: number) => `No more than ${max} ${field} allowed`,
   UNIQUE_SLUG: 'This slug is already taken'
 } as const
 
 // UUID validation pattern
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
 
+// Far above any real stack. Without them one request could keep the server busy
+// for everyone, or store megabytes per row.
+const MAX_ENTRIES = 200
+const atMost = (max: number) => (record: Record<string, string>): boolean => Object.keys(record).length <= max
+
 /**
  * Environment Variables Schema for Stack Service Configuration
  */
 export const StackEnvVarSchema = z.record(
-  z.string().regex(/^[A-Z_][A-Z0-9_]*$/i, ErrorMessages.INVALID_ENV_VAR_NAME),
-  z.string()
-)
+  z.string().max(200).regex(/^[A-Z_][A-Z0-9_]*$/i, ErrorMessages.INVALID_ENV_VAR_NAME),
+  z.string().max(10000)
+).refine(atMost(MAX_ENTRIES), { message: ErrorMessages.TOO_MANY('environment variables', MAX_ENTRIES) })
 
 export type StackEnvVar = z.infer<typeof StackEnvVarSchema>
 
@@ -37,9 +43,9 @@ export type StackEnvVar = z.infer<typeof StackEnvVarSchema>
  * Port Mappings Schema for Stack Service Configuration
  */
 export const StackPortMappingSchema = z.record(
-  z.string().regex(/^\d+$/, 'Container port must be numeric'),
-  z.string().regex(/^\d+$/, 'Host port must be numeric')
-).refine(
+  z.string().max(10).regex(/^\d+$/, 'Container port must be numeric'),
+  z.string().max(10).regex(/^\d+$/, 'Host port must be numeric')
+).refine(atMost(MAX_ENTRIES), { message: ErrorMessages.TOO_MANY('ports', MAX_ENTRIES) }).refine(
   (data) => {
     // Validate port ranges
     for (const [containerPort, hostPort] of Object.entries(data)) {
@@ -60,9 +66,9 @@ export type StackPortMapping = z.infer<typeof StackPortMappingSchema>
  * Volume Mounts Schema for Stack Service Configuration
  */
 export const StackVolumeMountSchema = z.record(
-  z.string().min(1, 'Container path cannot be empty'),
-  z.string().min(1, 'Host path cannot be empty')
-)
+  z.string().min(1, 'Container path cannot be empty').max(1024),
+  z.string().min(1, 'Host path cannot be empty').max(1024)
+).refine(atMost(100), { message: ErrorMessages.TOO_MANY('volume mounts', 100) })
 
 export type StackVolumeMount = z.infer<typeof StackVolumeMountSchema>
 
@@ -70,8 +76,8 @@ export type StackVolumeMount = z.infer<typeof StackVolumeMountSchema>
  * Service Dependencies Schema
  */
 export const StackDependenciesSchema = z.array(
-  z.string().min(1, 'Dependency name cannot be empty')
-)
+  z.string().min(1, 'Dependency name cannot be empty').max(255)
+).max(100, ErrorMessages.TOO_MANY('dependencies', 100))
 
 export type StackDependencies = z.infer<typeof StackDependenciesSchema>
 
@@ -86,6 +92,9 @@ export const StackStatus = {
 } as const
 
 export const StackStatusSchema = z.enum(['draft', 'private', 'public', 'pending_approval'])
+
+/** What an owner may set. The other two are reached by submitting and by the admin's review only. */
+export const StackOwnerStatusSchema = z.enum(['draft', 'private'])
 
 export type StackStatusType = typeof StackStatus[keyof typeof StackStatus]
 
@@ -110,11 +119,7 @@ export const StackCreateSchema = z.object({
     .default(false)
     .optional(),
   
-  isTemplate: z.boolean()
-    .default(false)
-    .optional(),
-  
-  status: StackStatusSchema
+  status: StackOwnerStatusSchema
     .default('draft')
     .optional(),
   
@@ -135,7 +140,7 @@ export const StackCreateSchema = z.object({
       dependsOn: StackDependenciesSchema.optional(),
       networkMode: z.string().max(128).optional()
     }).optional()
-  })).optional()
+  })).max(MAX_ENTRIES, ErrorMessages.TOO_MANY('services', MAX_ENTRIES)).optional()
 })
 
 export type StackCreate = z.infer<typeof StackCreateSchema>
@@ -156,9 +161,7 @@ export const StackUpdateSchema = z.object({
   
   isPublic: z.boolean().optional(),
   
-  isTemplate: z.boolean().optional(),
-  
-  status: StackStatusSchema.optional(),
+  status: StackOwnerStatusSchema.optional(),
   
   // Services configuration update
   services: z.array(z.object({
@@ -177,7 +180,7 @@ export const StackUpdateSchema = z.object({
       dependsOn: StackDependenciesSchema.optional(),
       networkMode: z.string().max(128).optional()
     }).optional()
-  })).optional()
+  })).max(MAX_ENTRIES, ErrorMessages.TOO_MANY('services', MAX_ENTRIES)).optional()
 })
 
 export type StackUpdate = z.infer<typeof StackUpdateSchema>

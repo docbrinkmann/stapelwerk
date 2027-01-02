@@ -6,7 +6,7 @@ import { hashPassword } from '@/lib/password'
 import { checkRateLimit } from '@/lib/rate-limiter'
 import { isSignupEnabled, sendMail } from '@/lib/mail'
 import { authMail, type MailLocale } from '@/lib/auth-mails'
-import { consumeAuthToken, issueAuthToken } from '@/lib/auth-tokens'
+import { consumeAuthToken, issueAuthToken, SEEDED_ADMIN_EMAIL } from '@/lib/auth-tokens'
 import { getAppUrl } from '@/lib/env'
 
 /**
@@ -45,6 +45,7 @@ export const authRouter = createTRPCRouter({
       }
       await limit('signup', clientIp(ctx.req))
       await limit('mail', input.email)
+      if (input.email === SEEDED_ADMIN_EMAIL) return { ok: true }
       const lang = input.locale as MailLocale
 
       // Unconfirmed sign-ups hold only an address; drop those older than 7 days
@@ -80,6 +81,7 @@ export const authRouter = createTRPCRouter({
     .mutation(async ({ ctx, input }) => {
       await limit('signup', clientIp(ctx.req))
       await limit('mail', input.email)
+      if (input.email === SEEDED_ADMIN_EMAIL) return { ok: true }
       const lang = input.locale as MailLocale
       const user = await ctx.prisma.users.findUnique({ where: { email: input.email } })
       if (user) {

@@ -29,6 +29,14 @@ describe('auth-throttle', () => {
     expect(isLockedOut('a@b.co', t)).toBe(false)
   })
 
+  it('forgets the oldest address instead of growing without end', () => {
+    for (let i = 0; i < 5; i++) recordFailure('first@b.co')
+    for (let i = 0; i < 9_999; i++) recordFailure(`${i}@b.co`)
+    expect(isLockedOut('first@b.co')).toBe(true)
+    recordFailure('one-more@b.co')
+    expect(isLockedOut('first@b.co')).toBe(false)
+  })
+
   it('expires the lockout after the window elapses since the last failure', () => {
     const t = 1_000_000
     for (let i = 0; i < 5; i++) recordFailure('a@b.co', t)
